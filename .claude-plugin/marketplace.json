@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "santaclaude",
+  "description": "SantaClaude local marketplace",
+  "owner": {
+    "name": "SantaWork"
+  },
+  "plugins": [
+    {
+      "name": "santaclaude",
+      "description": "Mission Control, swarm observability, relay failover, central services bridge",
+      "author": {
+        "name": "SantaWork"
+      },
+      "source": "./mods/claude-mod",
+      "category": "productivity"
+    }
+  ]
+}

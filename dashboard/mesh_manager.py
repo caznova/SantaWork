@@ -1,0 +1,521 @@
+"""SantaWork Mesh (Req 10): Master role management, invites, topology sync, heartbeat.
+
+State lives atomically (0600) in <santawork_home>/mesh.json. `mesh_secret` never leaves this process except to
+authenticated peers. Any node may promote any other node (`set_master`); the new epoch is broadcast to all peers.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger("santawork.mesh")
+
+HEARTBEAT_S = 10.0
+NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+URL_RE = re.compile(r"^https?://[^\s/]+(?::\d+)?$")
+INVITE_TTL_MAX = 7 * 24 * 3600
+
+
+def santawork_home() -> Path:
+    return Path(os.environ.get("SANTAWORK_HOME") or (Path.home() / ".santawork"))
+
+
+def local_port() -> int:
+    return int(os.environ.get("SANTAWORK_PORT") or os.environ.get("SANTA_DASHBOARD_PORT") or 19898)
+
+
+class MeshError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+def _atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _write_json(path: Path, obj: Any) -> None:
+    _atomic_write(path, json.dumps(obj, indent=2).encode("utf-8"))
+
+
+def _request(url: str, method: str = "GET", body: dict | None = None, token: str = "",
+             timeout: float = 4.0) -> tuple[int, dict]:
+    headers = {"Content-Type": "application/json", "User-Agent": "SantaWorkMesh/1.0"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data, headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read() or b"{}"
+            return r.status, json.loads(raw)
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {"error": f"http_{e.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        return 0, {"error": f"{type(e).__name__}: {e}"}
+
+
+def _check_node(node_id: Any, url: Any) -> tuple[str, str]:
+    if not isinstance(node_id, str) or not NODE_RE.match(node_id):
+        raise MeshError(400, "node_id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+    if not isinstance(url, str) or not URL_RE.match(url):
+        raise MeshError(400, "url must be http(s)://host[:port] without a path")
+    return node_id, url.rstrip("/")
+
+
+def _lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))  # no packet is sent for UDP connect
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def _digest(secret: str, *parts: str) -> str:
+    return hashlib.sha256((":".join(parts) + ":" + secret).encode()).hexdigest()
+
+
+class MeshManager:
+    def __init__(self, home: str | os.PathLike | None = None) -> None:
+        self.home = Path(home) if home is not None else santawork_home()
+        self.path = self.home / "mesh.json"
+        self._lock = threading.RLock()
+        self._central: Any = None
+        self._hb_stop = threading.Event()
+        self._hb_thread: threading.Thread | None = None
+        try:
+            self._state: dict = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
+        except (OSError, ValueError):
+            log.warning("mesh: mesh.json unreadable; starting standalone")
+            self._state = {}
+        if not isinstance(self._state, dict):
+            self._state = {}
+        self._state.setdefault("node_id", "node-" + secrets.token_hex(4))
+        self._state.setdefault("node_name", socket.gethostname()[:63])
+        self._state.setdefault("advertise_url", f"http://{_lan_ip()}:{local_port()}")
+        self._state.setdefault("enabled", True)
+        for k, v in (("role", "standalone"), ("mesh_id", None), ("mesh_secret", None), ("master_node_id", None),
+                     ("master_url", None), ("master_epoch", 0), ("peers", []), ("invites", [])):
+            self._state.setdefault(k, v)
+
+    # ------------------------------------------------------------------ persistence
+    def _save(self) -> None:
+        _write_json(self.path, self._state)
+
+    @property
+    def secret(self) -> str:
+        return self._state.get("mesh_secret") or ""
+
+    def authorized(self, token: str) -> bool:
+        return bool(token) and bool(self.secret) and secrets.compare_digest(token, self.secret)
+
+    # ------------------------------------------------------------------ views
+    def status(self) -> dict:
+        with self._lock:
+            s = self._state
+            peers = []
+            for p in s["peers"]:
+                q = {k: p.get(k) for k in ("node_id", "node_name", "url", "role", "joined_at", "healthy",
+                                           "latency_ms", "last_seen")}
+                q["agent_mail"] = self._agent_mail_status(p.get("node_id"))
+                peers.append(q)
+            return {
+                "node_id": s["node_id"], "node_name": s["node_name"], "advertise_url": s["advertise_url"],
+                "enabled": s["enabled"], "role": s["role"], "mesh_id": s["mesh_id"],
+                "master_node_id": s["master_node_id"], "master_url": s["master_url"],
+                "master_epoch": s["master_epoch"], "peers": peers, "state_path": str(self.path),
+                "master_healthy": s.get("master_healthy"), "master_latency_ms": s.get("master_latency_ms"),
+                "master_last_seen": s.get("master_last_seen"),
+                "is_master": s["role"] == "master",
+                "central_services": "local" if s["role"] != "peer" else f"forwarded:{s['master_url']}",
+                "invites": [{k: i.get(k) for k in ("id", "created_at", "expires_at", "single_use", "used_by")}
+                            for i in s["invites"]],
+            }
+
+    def _agent_mail_status(self, node_id: str | None) -> str:
+        try:
+            import agent_bus
+            cfg = agent_bus.load_client_config(self.home)
+            if cfg is None:
+                return "off"
+            return "provisioned" if cfg.get("po_url") else "client"
+        except Exception:  # noqa: BLE001 - status view must never raise
+            return "unknown"
+
+    def ping(self) -> dict:
+        with self._lock:
+            s = self._state
+            return {"ok": True, "node_id": s["node_id"], "role": s["role"], "mesh_id": s["mesh_id"],
+                    "master_node_id": s["master_node_id"], "master_url": s["master_url"],
+                    "master_epoch": s["master_epoch"]}
+
+    # ------------------------------------------------------------------ central services hook
+    def _apply_central(self) -> None:
+        s = self._state
+        if self._central is None:
+            return
+        if s["role"] == "master":
+            self._central.configure_mesh_routing(True, None, s["mesh_secret"])
+        elif s["role"] == "peer":
+            self._central.configure_mesh_routing(False, s["master_url"], s["mesh_secret"])
+        else:
+            self._central.configure_mesh_routing(True, None, None)
+
+    def _bus_dir(self) -> Path:
+        import agent_bus
+        return agent_bus.bus_dir(self.home)
+
+    def _reload_bus(self) -> None:
+        try:
+            import agent_bus
+            agent_bus.reload_or_restart(self.home)
+        except Exception as exc:  # noqa: BLE001 - mesh state change must not fail because of the bus
+            log.warning("mesh: agent bus reload failed: %s", exc)
+
+    def _po_url(self, url: str, host: str) -> str:
+        # ponytail: the post-office extra listener sits on advertise_port+1; upgrade when po.json is user-editable.
+        _, _, port = url.rpartition(":")
+        try:
+            port = str(int(port) + 1)
+        except ValueError:
+            port = str(local_port() + 1)
+            url = url + ":" + str(local_port())
+        return url.rsplit(":", 1)[0] + ":" + port + "/api/agents/po"
+
+    def _provision_master_bus(self, mail_key: str | None = None) -> dict:
+        """This node is the post office: po.json + po-keys.json + client.json (0700/0600, atomic)."""
+        s = self._state
+        d = self._bus_dir()
+        bearer = secrets.token_hex(32)
+        mail_key = mail_key or secrets.token_hex(32)
+        po_url = self._po_url(s["advertise_url"], s["node_id"])
+        _write_json(d / "po.json", {"listen": [po_url[len("http://"):].split("/")[0]], "db": str(d / "po.db")})
+        _write_json(d / "po-keys.json", {"keys": [bearer], "mail_keys": {s["node_id"]: mail_key}})
+        _write_json(d / "client.json", {"enabled": True, "host": s["node_id"], "po_url": po_url, "key": bearer,
+                                         "mail_key": mail_key})
+        return {"po_url": po_url, "bearer": bearer, "mail_key": mail_key}
+
+    def _provision_peer_bus(self, ab: dict) -> None:
+        d = self._bus_dir()
+        _write_json(d / "client.json", {"enabled": True, "host": self._state["node_id"],
+                                         "po_url": str(ab.get("po_url") or "").rstrip("/"),
+                                         "key": ab.get("bearer") or ""})
+
+    # ------------------------------------------------------------------ actions
+    def init_master(self, node_id: str | None = None, node_name: str | None = None,
+                    advertise_url: str | None = None) -> dict:
+        with self._lock:
+            s = self._state
+            if node_id or advertise_url:
+                nid, url = _check_node(node_id or s["node_id"], advertise_url or s["advertise_url"])
+                s["node_id"], s["advertise_url"] = nid, url
+            if node_name:
+                if not isinstance(node_name, str) or not node_name.strip() or len(node_name) > 63:
+                    raise MeshError(400, "node_name must be 1-63 chars")
+                s["node_name"] = node_name.strip()
+            s.update(role="master", mesh_id="mesh-" + secrets.token_hex(8), mesh_secret=secrets.token_hex(32),
+                     master_node_id=s["node_id"], master_url=s["advertise_url"], master_epoch=1, peers=[],
+                     invites=[])
+            self._save()
+            self._provision_master_bus()
+            self._apply_central()
+            self._reload_bus()
+            return self.status()
+
+    def create_invite(self, ttl_seconds: int = 3600, single_use: bool = True) -> dict:
+        with self._lock:
+            s = self._state
+            if s["role"] != "master":
+                raise MeshError(409, "only the master creates invites")
+            try:
+                ttl = int(ttl_seconds)
+            except (TypeError, ValueError):
+                raise MeshError(400, "ttl_seconds must be an integer")
+            if not 60 <= ttl <= INVITE_TTL_MAX:
+                raise MeshError(400, f"ttl_seconds must be within 60..{INVITE_TTL_MAX}")
+            inv = {"id": "inv-" + secrets.token_hex(4), "token": secrets.token_urlsafe(24), "created_at": time.time(),
+                   "expires_at": time.time() + ttl, "single_use": bool(single_use), "used_by": None}
+            s["invites"].append(inv)
+            self._save()
+            return {**{k: v for k, v in inv.items() if k != "token"}, "invite_token": inv["token"],
+                    "master_url": s["master_url"], "mesh_id": s["mesh_id"]}
+
+    def join_mesh(self, master_url: str, invite_token: str, node_id: str, node_name: str,
+                  advertise_url: str) -> dict:
+        if not isinstance(master_url, str) or not URL_RE.match(master_url.rstrip("/")):
+            raise MeshError(400, "master_url must be http(s)://host[:port]")
+        nid, url = _check_node(node_id, advertise_url)
+        if not isinstance(invite_token, str) or not invite_token or not isinstance(node_name, str) or not node_name.strip():
+            raise MeshError(400, "invite_token and node_name are required")
+        master_url = master_url.rstrip("/")
+        status, res = _request(master_url + "/api/mesh/accept-join", "POST",
+                               {"invite_token": invite_token, "node_id": nid, "node_name": node_name.strip()[:63],
+                                "advertise_url": url}, timeout=8.0)
+        if status != 200:
+            raise MeshError(502 if status == 0 else status, res.get("error") or res.get("message") or f"join failed ({status})")
+        with self._lock:
+            s = self._state
+            s.update(node_id=nid, node_name=node_name.strip()[:63], advertise_url=url, role="peer",
+                     mesh_id=res["mesh_id"], mesh_secret=res["mesh_secret"], master_node_id=res["master_node_id"],
+                     master_url=res["master_url"], master_epoch=int(res.get("master_epoch") or 0), invites=[],
+                     peers=res.get("peers") or [])
+            self._save()
+            self._provision_peer_bus(res.get("agent_bus") or {})
+            self._apply_central()
+            self._reload_bus()
+            return self.status()
+
+    def accept_join(self, body: dict) -> dict:
+        """Unauthenticated caller holding a valid invite. Trust boundary: every field is validated."""
+        if not isinstance(body, dict):
+            raise MeshError(400, "body must be a json object")
+        nid, url = _check_node(body.get("node_id"), body.get("advertise_url"))
+        name = body.get("node_name")
+        if not isinstance(name, str) or not name.strip():
+            raise MeshError(400, "node_name is required")
+        token = body.get("invite_token")
+        with self._lock:
+            s = self._state
+            if s["role"] != "master":
+                raise MeshError(409, "this node is not the master")
+            inv = next((i for i in s["invites"] if isinstance(token, str) and secrets.compare_digest(i["token"], token)), None)
+            now = time.time()
+            if inv is None or inv["expires_at"] < now or (inv["single_use"] and inv["used_by"]):
+                raise MeshError(403, "invite_invalid")
+            if nid == s["node_id"] or nid == s["master_node_id"]:
+                raise MeshError(409, "node_id_conflict")
+            peer = {"node_id": nid, "node_name": name.strip()[:63], "url": url, "role": "peer", "joined_at": now,
+                    "healthy": None, "latency_ms": None, "last_seen": None}
+            s["peers"] = [p for p in s["peers"] if p.get("node_id") != nid] + [peer]
+            if inv["single_use"]:
+                inv["used_by"] = nid
+            self._save()
+            return {"mesh_id": s["mesh_id"], "mesh_secret": s["mesh_secret"], "master_node_id": s["master_node_id"],
+                    "master_url": s["master_url"], "master_epoch": s["master_epoch"], "peers": s["peers"],
+                    "agent_bus": self._bus_credentials()}
+
+    def _bus_credentials(self) -> dict:
+        import agent_bus
+        d = self._bus_dir()
+        try:
+            keys = json.loads((d / "po-keys.json").read_text("utf-8"))
+            cfg = json.loads((d / "client.json").read_text("utf-8"))
+            return {"po_url": cfg["po_url"], "bearer": keys["keys"][0], "mail_key": keys["mail_keys"][self._state["node_id"]]}
+        except (OSError, ValueError, KeyError, IndexError):
+            return self._provision_master_bus()
+
+    # ------------------------------------------------------------------ master switch
+    def set_master(self, target_node_id: str, force: bool = False) -> dict:
+        if not isinstance(target_node_id, str) or not NODE_RE.match(target_node_id):
+            raise MeshError(400, "invalid target_node_id")
+        with self._lock:
+            s = self._state
+            if s["role"] == "master":
+                return self._promote(target_node_id)
+            if s["role"] != "peer":
+                raise MeshError(409, "standalone: init a master first")
+            status, res = _request(s["master_url"] + "/api/mesh/set-master", "POST",
+                                   {"target_node_id": target_node_id, "force": bool(force)}, token=self.secret)
+            if status == 200:
+                return res
+            if force and target_node_id == s["node_id"]:
+                return self._takeover()  # master unreachable: take over locally with epoch+1
+            raise MeshError(502 if status == 0 else status, res.get("error") or res.get("message") or "master unreachable")
+
+    def _takeover(self) -> dict:
+        s = self._state
+        peers = [p for p in s["peers"] if p.get("node_id") != s["node_id"]]
+        old = {"node_id": s["master_node_id"], "node_name": s["master_node_id"], "url": s["master_url"], "role": "peer",
+               "joined_at": time.time(), "healthy": None, "latency_ms": None, "last_seen": None}
+        if old["node_id"] and old["url"]:
+            peers.append(old)
+        s.update(role="master", master_node_id=s["node_id"], master_url=s["advertise_url"],
+                 master_epoch=int(s["master_epoch"]) + 1, peers=peers)
+        self._save()
+        ab = self._provision_master_bus()
+        self._apply_central()
+        self._reload_bus()
+        return self._broadcast(ab)
+
+    def _promote(self, target_node_id: str) -> dict:
+        """On the master: hand the role to a peer (or keep it when targeting ourselves)."""
+        s = self._state
+        if target_node_id == s["node_id"]:
+            return {"ok": True, "already_master": True, **self.status()}
+        target = next((p for p in s["peers"] if p.get("node_id") == target_node_id), None)
+        if target is None:
+            raise MeshError(404, "unknown peer")
+        new_master = dict(target, role="master")
+        peers = [p for p in s["peers"] if p.get("node_id") != target_node_id]
+        s.update(role="peer", master_node_id=target_node_id, master_url=target["url"],
+                 master_epoch=int(s["master_epoch"]) + 1, peers=peers)
+        self._save()
+        # Tell the new master first (it adopts the topology and becomes master), then everybody else.
+        payload = self._sync_payload()
+        payload["peers"] = [*peers, {"node_id": s["node_id"], "node_name": s["node_name"], "url": s["advertise_url"],
+                                      "role": "peer", "joined_at": time.time(), "healthy": None,
+                                      "latency_ms": None, "last_seen": None}]
+        st, _ = _request(target["url"] + "/api/mesh/topology-sync", "POST", payload, token=self.secret)
+        if st != 200:
+            # roll back
+            s.update(role="master", master_node_id=s["node_id"], master_url=s["advertise_url"],
+                     master_epoch=int(s["master_epoch"]) - 1, peers=peers + [target])
+            self._save()
+            raise MeshError(502 if st == 0 else st, "target did not accept the master role")
+        s["peers"].append({"node_id": new_master["node_id"], "node_name": new_master["node_name"],
+                           "url": new_master["url"], "role": "master", "joined_at": time.time(), "healthy": None,
+                           "latency_ms": None, "last_seen": None})
+        self._save()
+        self._provision_peer_bus({"po_url": self._po_url(new_master["url"], new_master["node_id"])})
+        self._apply_central()
+        self._reload_bus()
+        self._broadcast_to([p for p in peers], payload)
+        return {"ok": True, "master_node_id": target_node_id, "master_epoch": s["master_epoch"]}
+
+    def _sync_payload(self, ab: dict | None = None) -> dict:
+        s = self._state
+        master_url = s["master_url"] if s["role"] == "peer" else s["advertise_url"]
+        ab = ab or self._bus_credentials()
+        return {"mesh_id": s["mesh_id"], "mesh_secret": s["mesh_secret"], "master_node_id": s["master_node_id"],
+                "master_url": master_url, "master_epoch": s["master_epoch"],
+                "peers": [dict(p, role="master" if p.get("node_id") == s["master_node_id"] else "peer")
+                          for p in s["peers"]], "agent_bus": ab}
+
+    def topology_sync(self, body: dict) -> dict:
+        """Bearer-authenticated (checked by svc_mesh). Adopted when incoming epoch >= local epoch."""
+        if not isinstance(body, dict):
+            raise MeshError(400, "body must be a json object")
+        with self._lock:
+            s = self._state
+            try:
+                epoch = int(body.get("master_epoch"))
+                mid, secret = body.get("mesh_id"), body.get("mesh_secret")
+                murl = body.get("master_url")
+                if s["role"] != "standalone" and mid != s["mesh_id"]:
+                    raise MeshError(409, "mesh_id_mismatch")
+                if not isinstance(secret, str) or not secret or not isinstance(murl, str) or not URL_RE.match(murl):
+                    raise ValueError
+                peers = []
+                for p in body.get("peers") or []:
+                    pid, url = _check_node(p.get("node_id"), p.get("url"))
+                    peers.append({**p, "node_id": pid, "url": url})
+            except (ValueError, TypeError, AttributeError):
+                raise MeshError(400, "malformed topology")
+            if epoch < int(s["master_epoch"]):
+                return {"ok": True, "stale": True, "master_epoch": s["master_epoch"]}
+            mnode = body.get("master_node_id")
+            s.update(mesh_id=mid, mesh_secret=secret, master_node_id=mnode, master_url=murl.rstrip("/"),
+                     master_epoch=epoch, peers=[p for p in peers if p.get("node_id") != s["node_id"]])
+            if mnode == s["node_id"]:
+                s["role"] = "master"
+                s["master_url"] = s["advertise_url"]
+                self._provision_master_bus((body.get("agent_bus") or {}).get("mail_key"))
+                self._apply_central()
+                self._reload_bus()
+            else:
+                s["role"] = "peer"
+                self._provision_peer_bus(body.get("agent_bus") or {})
+                self._apply_central()
+                self._reload_bus()
+            self._save()
+            return {"ok": True, "role": s["role"], "master_epoch": s["master_epoch"]}
+
+    def _broadcast(self, ab: dict | None = None) -> dict:
+        payload = self._sync_payload(ab)
+        self._broadcast_to(list(self._state["peers"]), payload)
+        return {"ok": True, "master_node_id": self._state["master_node_id"], "master_epoch": self._state["master_epoch"]}
+
+    def _broadcast_to(self, peers: list, payload: dict) -> None:
+        for p in peers:
+            url = p.get("url")
+            if not url:
+                continue
+            st, _ = _request(url + "/api/mesh/topology-sync", "POST", payload, token=payload["mesh_secret"])
+            if st != 200:
+                log.warning("mesh: topology sync to %s failed (%s)", p.get("node_id"), st)
+
+    def leave_mesh(self) -> dict:
+        with self._lock:
+            s = self._state
+            s.update(role="standalone", mesh_id=None, mesh_secret=None, master_node_id=None, master_url=None,
+                     master_epoch=0, peers=[], invites=[])
+            self._save()
+            self._apply_central()
+            self._reload_bus()
+            return self.status()
+
+    # ------------------------------------------------------------------ heartbeat
+    def start_background(self, central_manager: Any = None, interval: float = HEARTBEAT_S) -> None:
+        if central_manager is not None:
+            self._central = central_manager
+            self._apply_central()
+        if self._hb_thread and self._hb_thread.is_alive():
+            return
+        self._hb_stop.clear()
+        self._hb_thread = threading.Thread(target=self._heartbeat_loop, args=(interval,), name="mesh-heartbeat", daemon=True)
+        self._hb_thread.start()
+
+    def stop_background(self) -> None:
+        self._hb_stop.set()
+        t, self._hb_thread = self._hb_thread, None
+        if t and t.is_alive():
+            t.join(timeout=5)
+
+    def _heartbeat_loop(self, interval: float) -> None:
+        while not self._hb_stop.wait(interval):
+            try:
+                self.heartbeat_once()
+            except Exception as exc:  # noqa: BLE001 - background loop must survive
+                log.warning("mesh: heartbeat error: %s", exc)
+
+    def heartbeat_once(self) -> dict:
+        with self._lock:
+            s = self._state
+            if s["role"] != "peer" or not s["master_url"]:
+                return {"ok": False, "reason": "not_a_peer"}
+            url, token, nid = s["master_url"], self.secret, s["node_id"]
+        t0 = time.monotonic()
+        st, res = _request(url + "/api/mesh/ping?node_id=" + nid, "GET", token=token, timeout=3.0)
+        latency = round((time.monotonic() - t0) * 1000, 1)
+        with self._lock:
+            if st == 200 and res.get("node_id") == self._state["master_node_id"]:
+                self._state["master_healthy"], self._state["master_latency_ms"], self._state["master_last_seen"] = True, latency, time.time()
+            else:
+                self._state["master_healthy"], self._state["master_latency_ms"] = False, None
+        return {"ok": st == 200, "latency_ms": latency}
+
+    def touch_peer(self, node_id: str, healthy: bool, latency_ms: float | None) -> None:
+        """Master side: record a peer's ping."""
+        with self._lock:
+            for p in self._state["peers"]:
+                if p.get("node_id") == node_id:
+                    p.update(healthy=healthy, latency_ms=latency_ms, last_seen=time.time() if healthy else p.get("last_seen"))
+            self._save()
+
+
+def start_background(central_manager: Any = None, interval: float = HEARTBEAT_S) -> MeshManager:
+    """Module-level boot hook invoked by server.run_server()."""
+    import svc_mesh
+    mgr = svc_mesh.get_manager()
+    mgr.start_background(central_manager=central_manager, interval=interval)
+    return mgr

@@ -1,0 +1,115 @@
+"""Embedded SQLite WAL + NumPy float32 cosine vector index (zero Qdrant dependency).
+
+Vectors are stored as float32 blobs in a `vectors` table and cached per collection as one
+normalized in-memory matrix, so search is a single `matrix @ query_vec` top-k over dot products
+(= cosine for normalized vectors) with optional metadata filter callbacks.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+
+class VectorStore:
+    def __init__(self, db_path):
+        self._lock = threading.RLock()
+        self._con = sqlite3.connect(str(db_path), check_same_thread=False)
+        with self._lock:
+            self._con.execute("PRAGMA journal_mode=WAL")
+            self._con.execute(
+                "CREATE TABLE IF NOT EXISTS vectors ("
+                "collection TEXT NOT NULL, item_id TEXT NOT NULL,"
+                "vector BLOB NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}',"
+                "updated_at REAL NOT NULL, PRIMARY KEY (collection, item_id))")
+            self._con.commit()
+        self._cache: dict = {}
+
+    def _dirty(self, collection: str) -> None:
+        entry = self._cache.get(collection)
+        if entry is not None:
+            entry["dirty"] = True
+
+    def upsert(self, collection: str, item_id: str, vector, metadata: dict | None = None) -> None:
+        vec = np.asarray(vector, dtype=np.float32).reshape(-1)
+        if not np.isfinite(vec).all():
+            raise ValueError("vector must be finite")
+        blob = vec.astype(np.float32).tobytes()
+        with self._lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO vectors (collection, item_id, vector, metadata_json, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (collection, item_id, blob, json.dumps(metadata or {}, ensure_ascii=False), time.time()))
+            self._con.commit()
+            self._dirty(collection)
+
+    def delete(self, collection: str, item_id: str) -> None:
+        with self._lock:
+            self._con.execute("DELETE FROM vectors WHERE collection=? AND item_id=?",
+                              (collection, item_id))
+            self._con.commit()
+            self._dirty(collection)
+
+    def clear_collection(self, collection: str) -> None:
+        with self._lock:
+            self._con.execute("DELETE FROM vectors WHERE collection=?", (collection,))
+            self._con.commit()
+            self._dirty(collection)
+
+    def count(self, collection: str) -> int:
+        with self._lock:
+            row = self._con.execute("SELECT COUNT(*) FROM vectors WHERE collection=?",
+                                    (collection,)).fetchone()
+            return int(row[0])
+
+    def _matrix(self, collection: str) -> dict:
+        entry = self._cache.get(collection)
+        if entry is not None and not entry["dirty"]:
+            return entry
+        with self._lock:
+            rows = self._con.execute(
+                "SELECT item_id, vector, metadata_json FROM vectors WHERE collection=? ORDER BY item_id",
+                (collection,)).fetchall()
+        ids = [r[0] for r in rows]
+        metas = [json.loads(r[2] or "{}") for r in rows]
+        if rows:
+            mat = np.stack([np.frombuffer(r[1], dtype=np.float32) for r in rows]).astype(np.float32)
+            norms = np.linalg.norm(mat, axis=1, keepdims=True)
+            norms[norms == 0.0] = 1.0
+            mat = mat / norms
+        else:
+            mat = np.zeros((0, 0), dtype=np.float32)
+        entry = {"ids": ids, "metas": metas, "mat": mat, "dirty": False}
+        self._cache[collection] = entry
+        return entry
+
+    def search(self, collection: str, query_vec, limit: int = 10, filter_fn=None) -> list:
+        """Top-k [(item_id, score, metadata)] by cosine similarity, best first."""
+        q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
+        norm = float(np.linalg.norm(q))
+        if norm > 0:
+            q = q / norm
+        entry = self._matrix(collection)
+        mat = entry["mat"]
+        if mat.shape[0] == 0:
+            return []
+        if q.shape[0] != mat.shape[1]:
+            raise ValueError(f"query dim {q.shape[0]} != index dim {mat.shape[1]}")
+        scores = mat @ q
+        idx = np.arange(len(entry["ids"]))
+        if filter_fn is not None:
+            idx = np.array([i for i in idx if filter_fn(entry["metas"][i])], dtype=np.int64)
+            if idx.size == 0:
+                return []
+            scores = scores[idx]
+        limit = max(1, int(limit))
+        if idx.size > limit:
+            top = np.argpartition(scores, -limit)[-limit:]
+            idx, scores = idx[top], scores[top]
+        order = np.argsort(-scores)
+        return [(entry["ids"][int(idx[k])], float(scores[int(idx[k])]), entry["metas"][int(idx[k])])
+                for k in order]

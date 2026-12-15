@@ -1,0 +1,6 @@
+{
+  "harness": "agy",
+  "skillRoots": [
+    "~/.gemini/config/skills"
+  ]
+}

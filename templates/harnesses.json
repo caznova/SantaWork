@@ -1,0 +1,226 @@
+{
+  "$comment": [
+    "Single Source of Truth for AI harness profiles (SantaClaude).",
+    "Consumed by scripts/render-harness.cjs (bundle/rules/skill rendering, --check)",
+    "and scripts/boss_policy.py (session kind, plans dir, boss system prompt).",
+    "Add a harness by adding a profile here - never fork per-harness text elsewhere.",
+    "",
+    "Physical paths (both renderers): POSIX realpath in component order, following links before .. even across missing tails. Cwd is literal; expand ~/ only for overrides. Work is derived from the physical project, never the plans override.",
+    "resolveBossContext({role: 'checker'}) / --render-prompt --role checker selects chat-only verification even when Boss routing is off.",
+    "Dashboard: watcherAvailable (Python watcher_available) defaults to true. Pass false (--no-watcher) before launch when unavailable.",
+    "Field notes:",
+    "  repoDir               Checked-in bundle, relative to the repository. Rendering never installs plugins.",
+    "  runtime               User skill directories, transcript discovery glob, distinctive native session ID prefix (empty if none), and native shell/delegation tool names.",
+    "  runtime.skillRoots    Skill folders auto-registered for sync and every hook adapter. Roots support a leading ~ and ${VAR} / ${VAR:-default} expansion from the environment (the default may itself start with ~; an unknown variable expands to empty unless a default is given). The renderer emits them into each bundle's santa.profile.json and harnessRuntime.registrySkillRoots/modSkillRoots expand them at runtime.",
+    "  displayName           Human name shown in rendered docs.",
+    "  slashPrefix           Prefix that turns a command id into that harness's slash command.",
+    "  skillPrefix           Prefix of the on-disk skill folder name (skills/<skillPrefix><cmd>/SKILL.md).",
+    "  rulesRelPath          Where the rendered rules file lands relative to the bundle root.",
+    "  sessionEnvVars        Env vars, first match wins, that carry this harness's session id.",
+    "  tools                 Canonical names of the harness's tool surfaces.",
+    "  blockedFanout         Native multi-agent fan-out tools denied in project (boss) sessions.",
+    "  launchInstruction     How to launch the detached swarm CLI from this harness.",
+    "  waitBackgroundInstruction   How to background `wait <pipelineId>` so the harness wakes the session.",
+    "  wakeupMechanism       What wakes the session when the background wait exits.",
+    "  missionControlUiHint  How Mission Control is surfaced in this harness's chat."
+  ],
+  "version": 2,
+  "dashboardWait": {"available": "watcher", "unavailable": "noWatcher"},
+  "runtimeWait": "Follow the active system policy. Without a registered watcher, run `wait <pipelineId>` in the foreground with sufficient timeout; never use background Bash in SDK mode.",
+  "portableWait": "In Dashboard Chat with no watcher: {fallback} In Dashboard Chat with a registered watcher: {dashboard} In standalone CLI only: {cli}",
+  "waitReference": "`wait <pipelineId>` with the same CLI prefix",
+  "waitSteps": {
+    "background": "Immediately launch {wait_command} {background}, report pipelineId in {response_language}, and END TURN (no polling loops).",
+    "foreground": "Run {wait_command} via `bash` with sufficient `timeout`, then inspect outputs immediately without ending your turn.",
+    "noWatcher": "No watcher is available. Run {wait_command} in the foreground with sufficient timeout. If interrupted, check `status` directly; verify completion before ending the turn.",
+    "watcher": "{watcher_context}skip `wait <pipelineId>` altogether, report pipelineId in {response_language}, and END TURN immediately. The pipeline watcher wakes only the registered owner session with `[Pipeline <id> finished: <status>]` while keeping the session idle for Agent Mail."
+  },
+  "toolAliases": {
+    "shell": ["Bash", "terminal", "run_command", "execute_code"],
+    "read": ["Read", "read_file", "vision_analyze"],
+    "write": ["Write", "write_file"],
+    "edit": ["Edit", "MultiEdit", "edit_file", "patch"],
+    "search": ["Grep", "Glob", "search_files"],
+    "web": ["WebSearch", "WebFetch", "search_web"],
+    "subagent": ["Task", "Subagent", "invoke_subagent", "spawn_agent"]
+  },
+  "harnesses": {
+    "claude": {
+      "displayName": "Claude Code",
+      "repoDir": "mods/claude-mod",
+      "runtime": {
+        "skillRoots": ["~/.claude/skills"],
+        "transcriptGlob": "~/.claude/projects/*/*.jsonl",
+        "sessionPrefix": "",
+        "shellTools": ["Bash"],
+        "delegateTools": ["Agent", "Task", "Workflow", "mcp__terminal__run_in_terminal"]
+      },
+      "slashPrefix": "/santaclaude:",
+      "skillPrefix": "",
+      "rulesRelPath": "CLAUDE.md",
+      "sessionEnvVars": ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"],
+      "tools": {
+        "shell": "Bash",
+        "read": "Read",
+        "write": "Write",
+        "edit": "Edit",
+        "search": "Grep/Glob",
+        "web": "WebSearch/WebFetch",
+        "subagent": "Task"
+      },
+      "blockedFanout": ["Agent", "Task", "Workflow", "mcp__terminal__run_in_terminal"],
+      "launchInstruction": "via the Bash tool",
+      "waitBackgroundInstruction": "using the Bash tool with `run_in_background: true`",
+      "wakeupMechanism": "Claude Code background notification",
+      "missionControlUiHint": "`http://127.0.0.1:19898`"
+    },
+    "agy": {
+      "displayName": "Antigravity",
+      "repoDir": "mods/antigravity-mod",
+      "runtime": {
+        "skillRoots": ["~/.gemini/config/skills"],
+        "transcriptGlob": "~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl",
+        "sessionPrefix": "",
+        "shellTools": ["run_command"],
+        "delegateTools": ["swarm", "run_workflow", "invoke_subagent"]
+      },
+      "slashPrefix": "/santa-",
+      "skillPrefix": "santa-",
+      "rulesRelPath": "rules/AGENTS.md",
+      "sessionEnvVars": ["ANTIGRAVITY_CONVERSATION_ID"],
+      "tools": {
+        "shell": "run_command",
+        "read": "read_file",
+        "write": "write_file",
+        "edit": "edit_file",
+        "search": "run_command (rg/find) or read_file",
+        "web": "search_web",
+        "subagent": "invoke_subagent"
+      },
+      "blockedFanout": ["swarm", "run_workflow", "invoke_subagent"],
+      "toolHints": {"shell": " (use `WaitMsBeforeAsync: 500` + `manage_task` for background jobs)"},
+      "fanoutConditions": {"invoke_subagent": "TypeName: self on branch/share"},
+      "launchInstruction": "via `run_command` (`WaitMsBeforeAsync: 10000`, `IsDaemon: false`)",
+      "waitBackgroundInstruction": "by calling `run_command` with **`WaitMsBeforeAsync: 500`** and **`IsDaemon: false`**",
+      "wakeupMechanism": "Antigravity's Reactive Wakeup",
+      "missionControlUiHint": "[Mission Control](sidecar://santaclaude/mission_control/) (`http://127.0.0.1:19898`)"
+    },
+    "codex": {
+      "displayName": "Codex",
+      "repoDir": "mods/codex-mod",
+      "runtime": {
+        "skillRoots": ["${CODEX_HOME:-~/.codex}/skills", "~/.agents/skills"],
+        "transcriptGlob": "~/.codex/sessions/**/rollout-*.jsonl",
+        "sessionPrefix": "",
+        "shellTools": ["Bash", "shell", "exec_command", "local_shell"],
+        "delegateTools": ["spawn_agent", "Agent", "Task", "Workflow"]
+      },
+      "slashPrefix": "$santa-",
+      "skillPrefix": "santa-",
+      "rulesRelPath": "AGENTS.md",
+      "sessionEnvVars": ["CODEX_THREAD_ID", "CODEX_SESSION_ID"],
+      "tools": {
+        "shell": "shell",
+        "read": "shell (cat/sed)",
+        "write": "apply_patch",
+        "edit": "apply_patch",
+        "search": "shell (rg/find)",
+        "web": "web_search",
+        "subagent": "spawn_agent"
+      },
+      "blockedFanout": ["spawn_agent", "Agent", "Task", "Workflow"],
+      "launchInstruction": "via the `shell` tool",
+      "waitBackgroundInstruction": "in a background shell session",
+      "wakeupMechanism": "background command completion",
+      "missionControlUiHint": "`http://127.0.0.1:19898`"
+    },
+    "maki": {
+      "displayName": "Maki",
+      "runtimeOnly": true,
+      "runtime": {
+        "shellTools": ["Bash"],
+        "delegateTools": ["Task", "task", "task_stop", "task_message"]
+      },
+      "slashPrefix": "/santa-",
+      "skillPrefix": "santa-",
+      "sessionEnvVars": ["CLAUDE_CODE_SESSION_ID", "SANTA_SESSION_ID"],
+      "tools": {
+        "shell": "Bash",
+        "read": "Read",
+        "write": "Write",
+        "edit": "Edit",
+        "search": "Grep/Glob",
+        "web": "WebSearch/WebFetch",
+        "subagent": "Task"
+      },
+      "blockedFanout": ["Task", "task", "task_stop", "task_message"],
+      "launchInstruction": "via the Bash tool",
+      "waitStrategy": {"cli": "watcher", "dashboard": "watcher"},
+      "watcherContext": {
+        "cli": "Maki SDK mode disables background Bash tasks, so ",
+        "dashboard": "Maki Dashboard Chat disables background Bash tasks in SDK mode, so "
+      },
+      "wakeupMechanism": "pipeline watcher",
+      "missionControlUiHint": "`http://127.0.0.1:19898`"
+    },
+    "pi": {
+      "displayName": "Pi",
+      "repoDir": "mods/pi-mod",
+      "runtime": {
+        "skillRoots": ["~/.pi/agent/skills"],
+        "transcriptGlob": "~/.pi/agent/sessions/*/*.jsonl",
+        "sessionPrefix": "",
+        "shellTools": ["bash"],
+        "delegateTools": ["subagent", "Agent", "Task", "Workflow", "spawn_agent"]
+      },
+      "slashPrefix": "/santa-",
+      "skillPrefix": "santa-",
+      "rulesRelPath": "AGENTS.md",
+      "sessionEnvVars": ["PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"],
+      "tools": {
+        "shell": "bash",
+        "read": "read",
+        "write": "write",
+        "edit": "edit",
+        "search": "grep/find",
+        "web": "bash (curl)",
+        "subagent": "subagent"
+      },
+      "blockedFanout": ["subagent", "Agent", "Task", "Workflow", "spawn_agent"],
+      "launchInstruction": "via the `bash` tool",
+      "waitStrategy": {"cli": "foreground", "dashboard": "watcher"},
+      "watcherContext": {"dashboard": "In Pi Dashboard Chat (`SANTA_DASHBOARD_CHAT=1`), "},
+      "wakeupMechanism": "pipeline watcher (Dashboard Chat) or command completion (standalone CLI)",
+      "missionControlUiHint": "`http://127.0.0.1:19898`"
+    },
+    "zcode": {
+      "displayName": "ZCode",
+      "repoDir": "mods/zcode-mod",
+      "runtime": {
+        "skillRoots": ["~/.zcode/skills", "~/.zcode/cli/skills", "~/.agents/skills"],
+        "transcriptGlob": "~/.claude/projects/*/sess_*.jsonl",
+        "sessionPrefix": "sess_",
+        "shellTools": ["Bash"],
+        "delegateTools": ["Agent", "Task", "Workflow"]
+      },
+      "slashPrefix": "/santa-",
+      "skillPrefix": "santa-",
+      "rulesRelPath": "rules/AGENTS.md",
+      "sessionEnvVars": ["ZCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"],
+      "tools": {
+        "shell": "Bash",
+        "read": "Read",
+        "write": "Write",
+        "edit": "Edit",
+        "search": "Grep/Glob",
+        "web": "WebSearch/WebFetch",
+        "subagent": "Task"
+      },
+      "blockedFanout": ["Agent", "Task", "Workflow"],
+      "launchInstruction": "via the `Bash` tool",
+      "waitBackgroundInstruction": "using the `Bash` tool with `run_in_background: true`",
+      "wakeupMechanism": "ZCode detached background notification",
+      "missionControlUiHint": "`http://127.0.0.1:19898`"
+    }
+  }
+}

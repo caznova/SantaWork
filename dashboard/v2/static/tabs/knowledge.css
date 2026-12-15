@@ -1,0 +1,580 @@
+/* knowledge tab styles — scoped under .t-knowledge and .kg-* inside overlays/page-actions.
+   Strictly uses DESIGN.md §3 tokens from base.css. No literal colours, gradients, or off-scale spacing. */
+
+/* ── Header window selector ───────────────────────────────────────────────── */
+
+.kg-window-select {
+  height: 32px;
+  padding: 0 var(--s2);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+
+/* ── Main vertical rhythm ─────────────────────────────────────────────────── */
+
+.t-knowledge .kg-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+/* ── Degraded / Partial Error Banner ──────────────────────────────────────── */
+
+.t-knowledge .kg-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--bg-surface);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-panel);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text-2);
+}
+
+.t-knowledge .kg-alert-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.t-knowledge .kg-alert-body strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ── Summary KPI Strip (divided surface strip, no cards/stripes/glows) ─────── */
+
+.t-knowledge .kg-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+
+.t-knowledge .kg-kpi-cell {
+  padding: var(--s3) var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.t-knowledge .kg-kpi-cell + .kg-kpi-cell {
+  border-left: 1px solid var(--line);
+}
+
+.t-knowledge .kg-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.t-knowledge .kg-kpi-label {
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+/* ── Sub-navigation & Keyboard Shortcut Hint Bar ──────────────────────────── */
+
+.t-knowledge .kg-subnav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s2);
+}
+
+.t-knowledge .kg-subnav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-wrap: wrap;
+}
+
+.t-knowledge .kg-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: 0 var(--s3);
+  font: inherit;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  font-weight: 500;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-ctl);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.t-knowledge .kg-subtab:hover {
+  background: var(--bg-sunken);
+  color: var(--text);
+}
+
+.t-knowledge .kg-subtab.is-active {
+  background: var(--accent-weak);
+  color: var(--text);
+}
+
+.t-knowledge .kg-subtab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border-radius: 999px; /* pills allowed for counts per DESIGN.md §3 */
+}
+
+.t-knowledge .kg-subtab-count.is-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.t-knowledge .kg-kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  flex-wrap: wrap;
+}
+
+.t-knowledge kbd {
+  display: inline-block;
+  padding: 0 var(--s1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+
+/* ── Filter Bar ───────────────────────────────────────────────────────────── */
+
+.t-knowledge .kg-filterbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  margin-bottom: var(--s3);
+}
+
+.t-knowledge .kg-filterbar select {
+  height: 32px;
+  padding: 0 var(--s2);
+}
+
+.t-knowledge .kg-result-count {
+  margin-left: auto;
+}
+
+/* ── Queue Table & Density Variants ───────────────────────────────────────── */
+
+.t-knowledge .kg-queue-table[data-density="compact"] tbody td {
+  height: 32px;
+  padding-top: var(--s1);
+  padding-bottom: var(--s1);
+}
+
+.t-knowledge .kg-queue-table[data-density="regular"] tbody td {
+  height: 40px;
+  padding-top: var(--s2);
+  padding-bottom: var(--s2);
+}
+
+.t-knowledge .kg-queue-table[data-density="relaxed"] tbody td {
+  height: 48px;
+  padding-top: var(--s3);
+  padding-bottom: var(--s3);
+}
+
+.t-knowledge .kg-queue-table tbody tr {
+  cursor: pointer;
+}
+
+.t-knowledge .kg-col-proposal {
+  max-width: 440px;
+}
+
+.t-knowledge .kg-prop-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.t-knowledge .kg-prop-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  overflow: hidden;
+}
+
+.t-knowledge .kg-prop-id {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.t-knowledge .kg-prop-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+  color: var(--text-3);
+}
+
+.t-knowledge .kg-corroboration-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  color: var(--ok);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.t-knowledge .kg-actor-badge {
+  display: inline-block;
+  padding: 0 var(--s2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border-radius: var(--r-ctl);
+}
+
+.t-knowledge .kg-scope-main {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text);
+}
+
+.t-knowledge .kg-op-kind {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+}
+
+.t-knowledge .kg-col-why {
+  max-width: 260px;
+}
+
+.t-knowledge .kg-why-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.t-knowledge .kg-tag-list,
+.kg-drawer-content .kg-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-top: var(--s1);
+}
+
+.t-knowledge .kg-tag,
+.kg-drawer-content .kg-tag {
+  display: inline-block;
+  padding: 0 var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+
+.t-knowledge .kg-btn-approve {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+/* ── History & Shadow Report View ─────────────────────────────────────────── */
+
+.t-knowledge .kg-report-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s4);
+  margin-bottom: var(--s4);
+}
+
+.t-knowledge .kg-subpanel {
+  margin-bottom: 0;
+}
+
+.t-knowledge .kg-subpanel-sub {
+  margin-top: calc(var(--s2) * -1);
+  margin-bottom: var(--s3);
+}
+
+.t-knowledge .kg-mini-empty {
+  padding: var(--s2) 0;
+}
+
+.t-knowledge .kg-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.t-knowledge .kg-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 180px) 1fr 48px;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.t-knowledge .kg-bar-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--fs-caption);
+}
+
+.t-knowledge .kg-bar-track {
+  height: var(--s2);
+  background: var(--bg-sunken);
+  border-radius: var(--r-ctl);
+  overflow: hidden;
+}
+
+.t-knowledge .kg-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-ctl);
+}
+
+.t-knowledge .kg-bar-val {
+  text-align: right;
+  color: var(--text-2);
+}
+
+.t-knowledge .kg-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s3);
+}
+
+.t-knowledge .kg-panel-head .panel-title {
+  margin-bottom: 0;
+}
+
+/* ── Rules in Force View ──────────────────────────────────────────────────── */
+
+.t-knowledge .kg-rules-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--s3);
+  margin: var(--s3) 0;
+  padding: var(--s3);
+  background: var(--bg-sunken);
+  border-radius: var(--r-ctl);
+}
+
+.t-knowledge .kg-rules-meta dd {
+  margin: var(--s1) 0 0;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text);
+}
+
+.t-knowledge .kg-yaml-box {
+  margin: 0;
+  padding: var(--s3);
+  max-height: 480px;
+  overflow: auto;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  color: var(--text);
+  white-space: pre;
+}
+
+/* ── Detail Drawer Styles (rendered inside #overlays .v2-drawer) ──────────── */
+
+.kg-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.kg-meta-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.kg-meta-row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: var(--s2);
+  align-items: baseline;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.kg-meta-row dt {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.kg-meta-row dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.kg-id-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.kg-break-all {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.kg-drawer-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.kg-drawer-label {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.kg-drawer-pre {
+  margin: 0;
+  padding: var(--s3);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.kg-companion-list {
+  margin: 0;
+  padding-left: var(--s4);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.kg-drawer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+.kg-drawer-note {
+  width: 100%;
+  height: 32px;
+}
+
+.kg-drawer-btns {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+/* ── Responsive: < 900px and 375px iOS WebView ────────────────────────────── */
+
+@media (max-width: 899px) {
+  .kg-window-select,
+  .t-knowledge .kg-filterbar select,
+  .t-knowledge .kg-subtab,
+  .kg-drawer-note {
+    min-height: 44px;
+  }
+
+  .t-knowledge .kg-report-grid { grid-template-columns: 1fr; }
+  .t-knowledge .kg-kbd-hint { display: none; }
+  .kg-window-select, .t-knowledge .kg-filterbar select { height: 44px; font-size: var(--fs-section); }
+}
+
+@media (max-width: 719px) {
+  .t-knowledge .kg-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .t-knowledge .kg-kpi-cell {
+    padding: var(--s2) var(--s3);
+    overflow-wrap: anywhere;
+  }
+
+  .t-knowledge .kg-kpi-cell:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .t-knowledge .kg-kpi-cell .kpi-value { font-size: var(--fs-page); line-height: var(--lh-page); }
+
+  .t-knowledge .kg-kpi-cell:nth-child(odd) {
+    border-left: none;
+  }
+
+}
+
+@media (max-width: 480px) {
+  .t-knowledge .kg-filterbar select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .t-knowledge .kg-result-count {
+    margin-left: 0;
+  }
+
+  .t-knowledge .kg-bar-row {
+    grid-template-columns: minmax(0, 120px) 1fr 40px;
+  }
+
+  .kg-meta-row {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

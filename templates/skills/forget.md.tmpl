@@ -1,0 +1,35 @@
+---
+description: 🗑️ Delete memories from SantaClaude Worker-Memory (admin key)
+argument-hint: <mem_id> [mem_id...]
+allowed-tools: Bash(node:*)
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  🗑️ Hard-delete one or more memories from SantaClaude Worker-Memory (requires admin key).
+  Use when the user runs {{SLASH_EXAMPLES}} to purge obsolete memories.
+---
+
+# SantaClaude Forget Memory (`{{SLASH_CMD}}`)
+
+Hard-delete obsolete or superseded memory entries from SantaClaude Worker-Memory using the admin token.
+
+## Arguments
+
+`{{ARGUMENT_HINT}}` (each matching `mem_<16 hex chars>`)
+
+## Steps
+
+Run the `forget` command {{LAUNCH_INSTRUCTION}}:
+
+```sh
+{{CLI_REF}} forget {{ARGUMENT_HINT}}
+```
+
+{{command}}
+!`{{CLI_REF}} forget $ARGUMENTS`
+
+{{shared}}
+Report the result above to the user in one short line.

@@ -1,0 +1,6 @@
+{
+  "name": "mission_control",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SantaClaude Mission Control & Boss/Swarm Status Band sidecar for Antigravity"
+}

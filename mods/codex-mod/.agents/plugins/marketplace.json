@@ -1,0 +1,14 @@
+{
+  "name": "santaclaude-codex",
+  "description": "Local SantaClaude plugin marketplace for Codex",
+  "owner": {
+    "name": "SantaWork"
+  },
+  "plugins": [
+    {
+      "name": "santaclaude",
+      "source": "./",
+      "description": "SantaClaude multi-model DAG swarm, Mission Control, Worker-Memory, Skill Resolver, and Code Index."
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "santaclaude-mod",
+  "version": "1.0.0",
+  "description": "SantaClaude Mod for Claude Code & Claude Desktop",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && tsc -p tsconfig.role-band.json && node scripts/build-process-owner.cjs && node -e \"const {copyFileSync}=require('fs'); copyFileSync('src/supervisor/makiWorkerPlugin.lua','dist/supervisor/makiWorkerPlugin.lua'); for (const name of ['prompts.json','harnesses.json']) copyFileSync('../../templates/'+name,'dist/'+name)\"",
+    "test": "node dist/test/test_santaclaude.js",
+    "watch": "tsc --watch"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "typescript": "^5.9.3"
+  }
+}

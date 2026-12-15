@@ -1,0 +1,6 @@
+{
+  "mod": "zcode-mod",
+  "server_url": "http://127.0.0.1:19898",
+  "auth_token": "",
+  "enabled": true
+}

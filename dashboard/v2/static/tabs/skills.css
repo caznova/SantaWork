@@ -1,0 +1,207 @@
+/* skills tab — scoped under .t-skills. Tokens only (dashboard/v2/DESIGN.md §3). */
+
+/* KPI strip: one panel, values separated by space (no per-item cards). */
+.t-skills .kstrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4) var(--s6);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s4);
+  margin-bottom: var(--s4);
+}
+.t-skills .kpi { min-width: 76px; }
+.t-skills .kpi .v {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-kpi);
+  line-height: var(--lh-kpi);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.t-skills .kpi .v .glyph { font-size: 14px; line-height: 1; }
+.t-skills .kpi[data-state="ok"] .v { color: var(--ok); }
+.t-skills .kpi[data-state="warn"] .v { color: var(--warn); }
+.t-skills .kpi[data-state="error"] .v { color: var(--error); }
+.t-skills .kpi[data-state="idle"] .v { color: var(--text-3); }
+.t-skills .kpi .l {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-3);
+  margin-top: var(--s1);
+  overflow-wrap: anywhere;
+}
+
+/* Section headers with optional side caption. */
+.t-skills .sect {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin: var(--s5) 0 var(--s3);
+}
+.t-skills .sect-title { font-size: var(--fs-section); font-weight: 600; line-height: var(--lh-section); margin: 0; }
+.t-skills .sect + .tablebox, .t-skills .sect + .unavail, .t-skills .sect + .okline, .t-skills .sect + .taglist { margin-top: 0; }
+.t-skills .tablebox { margin-bottom: var(--s2); }
+
+/* Status count chips after a status component (this-Mac panel). */
+.t-skills .fchips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  margin-bottom: var(--s3);
+}
+
+/* Filter chips (pills allowed for filters only); counts ride along, zero-yield disabled. */
+.t-skills .fchip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  height: 28px;
+  padding: 0 var(--s2);
+  font: inherit;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.t-skills .fchip:hover { background: var(--bg-sunken); }
+.t-skills .fchip[aria-pressed="true"] { background: var(--accent-weak); border-color: transparent; color: var(--text); font-weight: 500; }
+.t-skills .fchip:disabled { opacity: 0.45; cursor: not-allowed; }
+.t-skills .fchip .n { color: var(--text-3); }
+.t-skills .fchip[aria-pressed="true"] .n { color: var(--text-2); }
+
+/* View toggle (Fleet / Inventory) — it lives in the page header (#page-actions),
+   outside .t-skills, so scope it by that container. */
+#page-actions .seg { display: inline-flex; }
+#page-actions .seg .btn { border-radius: 0; }
+#page-actions .seg .btn:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+#page-actions .seg .btn:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
+#page-actions .seg .btn + .btn { border-left: none; }
+#page-actions .seg .btn[aria-pressed="true"] { background: var(--accent-weak); color: var(--text); font-weight: 500; }
+
+/* unavailable / inline error notes (one widget failing never blanks the page). */
+.t-skills .unavail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+.t-skills .unavail .v2-status { font-weight: 500; }
+.t-skills .okline {
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+.t-skills .okline .v2-status { color: var(--ok); font-weight: 500; }
+
+/* plain metadata rows (identity line, this-Mac panel head). */
+.t-skills .metarow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s2);
+}
+.t-skills .metarow .mi { white-space: nowrap; }
+.t-skills .metarow .mi .caption { margin-right: 2px; }
+.t-skills .metarow .num { font-variant-numeric: tabular-nums; }
+
+/* tags: mono "a → b" chips for shares/resolutions. */
+.t-skills .taglist { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
+.t-skills .tag {
+  display: inline-block;
+  padding: 2px var(--s2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+}
+
+/* resolve probe. */
+.t-skills .fbar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.t-skills .fbar input[type="text"] { flex: 1 1 220px; min-width: 0; }
+.t-skills .fbar select { max-width: 110px; }
+.t-skills .resolve-out { margin-top: var(--s3); min-height: 8px; }
+.t-skills .rhits { display: flex; flex-direction: column; }
+.t-skills .rhit {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s1) 0;
+  border-bottom: 1px solid var(--line);
+}
+.t-skills .rhit:last-child { border-bottom: none; }
+.t-skills .rhit .rank { width: 20px; text-align: right; color: var(--text-3); font-family: var(--font-mono); font-size: var(--fs-caption); }
+.t-skills .rhit .name { min-width: 200px; font-size: var(--fs-table); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-skills .rhit .bar { flex: 1; max-width: 240px; height: 6px; background: var(--bg-sunken); border-radius: 3px; overflow: hidden; }
+.t-skills .rhit .bar > span { display: block; height: 100%; background: var(--text-3); }
+.t-skills .rhit .bar > span.hi { background: var(--ok); }
+.t-skills .rhit .score { min-width: 48px; text-align: right; font-family: var(--font-mono); font-size: var(--fs-caption); }
+
+/* coverage list inside a cell. */
+.t-skills .heldlist { display: inline-flex; flex-wrap: wrap; gap: var(--s1) var(--s2); }
+.t-skills .missnum { color: var(--error); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* drawer content: kv rows + small hash table. */
+.t-skills .kv {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: var(--s2) var(--s3);
+  margin: 0 0 var(--s4);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+.t-skills .kv dt { color: var(--text-3); }
+.t-skills .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.t-skills .sharow { display: flex; align-items: flex-start; gap: var(--s2); flex-wrap: wrap; }
+.t-skills .sha { word-break: break-all; }
+.t-skills .drawer-sub { font-size: var(--fs-body); font-weight: 600; margin: 0 0 var(--s2); }
+.t-skills table.mini { border-collapse: collapse; width: 100%; margin-bottom: var(--s3); }
+.t-skills table.mini th, .t-skills table.mini td {
+  border: 1px solid var(--line);
+  padding: var(--s1) var(--s2);
+  text-align: left;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  vertical-align: top;
+}
+.t-skills table.mini th { color: var(--text-2); font-weight: 500; background: var(--bg-sunken); }
+
+/* phones: keep the strip readable, let long rank rows drop the bar. */
+@media (max-width: 899px) {
+  .t-skills :is(.fchip, .fbar input, .fbar select) { min-height: 44px; }
+  .t-skills .fbar :is(input, select) { height: 44px; font-size: var(--fs-section); }
+  .t-skills :is(.tag, .metarow .mi) { white-space: normal; overflow-wrap: anywhere; }
+  .t-skills .rhit .name { min-width: 0; flex: 1; }
+  .t-skills .rhit .bar { display: none; }
+  .t-skills .kv { grid-template-columns: 104px minmax(0, 1fr); }
+}
+
+@media (max-width: 719px) {
+  .t-skills .kstrip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); }
+  .t-skills .kpi { min-width: 0; }
+  .t-skills .kpi .v { font-size: var(--fs-page); line-height: var(--lh-page); }
+}
+
+@media (max-width: 480px) {
+  .t-skills .fbar input[type="text"] { flex-basis: 100%; }
+}
+
+.sk-roots { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); font-variant-numeric: tabular-nums; }
+.sk-preview { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); padding: var(--s3); background: var(--bg-sunken); }

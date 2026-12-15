@@ -1,0 +1,84 @@
+{
+  "project_name": "SantaWork",
+  "response_language": "English",
+  "custom_providers": [],
+  "proxy_pool": [],
+  "mode_routes": {
+    "enabled": [
+      "fast",
+      "pinned"
+    ],
+    "fast": {
+      "effort": "medium",
+      "rotation": [
+        {
+          "provider": "agy",
+          "model": "gemini-4-hydrogen"
+        },
+        {
+          "provider": "claude",
+          "model": "sonnet"
+        },
+        {
+          "provider": "muse",
+          "model": "muse-wonder-1.0"
+        }
+      ]
+    },
+    "pinned": {
+      "jev": false,
+      "default_job": "general",
+      "default_boss": "general",
+      "cards": [
+        {
+          "title": "general",
+          "description": "General software engineering, analysis, debugging, and operations tasks.",
+          "names": [
+            {
+              "name": "general",
+              "description": "Default general-purpose job card."
+            }
+          ],
+          "models": [
+            {
+              "provider": "agy",
+              "model": "gemini-4-carbon"
+            },
+            {
+              "provider": "claude",
+              "model": "opus"
+            },
+            {
+              "provider": "claude",
+              "model": "sonnet"
+            },
+            {
+              "provider": "muse",
+              "model": "muse-wonder-1.0"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "jev": {
+    "provider": "opencode",
+    "endpoint": "https://opencode.ai/zen/v1/systemone",
+    "model": "jev-1.13-free",
+    "timeout_ms": 5000,
+    "proxy_ids": []
+  },
+  "engine_policy": {
+    "step_timeout_seconds": 1200,
+    "cli_concurrency": {
+      "agy": 4,
+      "muse": 4,
+      "claude": 4
+    },
+    "default_cli": "maki",
+    "cli_paths": {
+      "pi": "",
+      "maki": ""
+    }
+  }
+}

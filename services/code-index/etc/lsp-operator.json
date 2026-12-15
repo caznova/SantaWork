@@ -1,0 +1,17 @@
+{
+  "backends": {
+    "csharp": {
+      "dotnet": "/opt/santawork/code-index/tools/dotnet-sdk-10.0.401/dotnet",
+      "server_dll": "/opt/santawork/code-index/tools/csharp-ls-0.28.0/tools/net10.0/any/CSharpLanguageServer.dll",
+      "server_dll_sha256": "f941424ca54bc5fbe46db50f6283f3e06cc228696107723a34ec96d33b93c348",
+      "version": "csharp-ls 0.28.0",
+      "target_framework": "net10.0"
+    },
+    "rust": {
+      "server": "/opt/santawork/code-index/tools/rust-analyzer-2026-09-28/rust-analyzer",
+      "server_sha256": "9b5877a14acf82e1d4dc86e5406423a0dd4e7227fa0d9cc6ccf5989946bcccc2",
+      "version": "rust-analyzer 0.3.3065-standalone (2026-09-28)"
+    }
+  },
+  "contexts": {}
+}

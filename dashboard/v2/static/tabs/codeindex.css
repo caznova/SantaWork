@@ -1,0 +1,152 @@
+/* codeindex tab — scoped under .t-codeindex. Tokens only (dashboard/v2/DESIGN.md §3). */
+
+/* upstream health line. */
+.t-codeindex .health {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+.t-codeindex .health .v2-status { font-weight: 500; }
+.t-codeindex .health .url { font-family: var(--font-mono); font-size: var(--fs-caption); color: var(--text-2); }
+
+/* section headers with side note. */
+.t-codeindex .sect {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin: var(--s5) 0 var(--s3);
+}
+.t-codeindex .sect-title { font-size: var(--fs-section); font-weight: 600; line-height: var(--lh-section); margin: 0; }
+.t-codeindex .tablebox { margin-bottom: var(--s2); }
+
+/* watcher / LSP chip rows. */
+.t-codeindex .watchers {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s2);
+}
+/* base.css keeps .v2-status nowrap; long version/build_context captions must wrap instead
+   of pushing the page wide (375px). */
+.t-codeindex .watchers .v2-status { white-space: normal; }
+.t-codeindex .watchers .v2-status .caption { margin-left: var(--s1); color: var(--text-3); }
+
+/* unavailable / inline error notes. */
+.t-codeindex .unavail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+.t-codeindex .unavail .v2-status { font-weight: 500; }
+
+/* forms (search playground, LSP). */
+.t-codeindex .fbar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.t-codeindex .fbar select { max-width: 250px; }
+.t-codeindex .fbar input[type="search"] { flex: 1 1 200px; min-width: 0; }
+.t-codeindex .fbar .meta { min-width: 0; overflow-wrap: anywhere; }
+.t-codeindex .search-out, .t-codeindex .lsp-out { margin-top: var(--s3); }
+
+/* search results. */
+.t-codeindex .hit { padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+.t-codeindex .hit:last-child { border-bottom: none; }
+.t-codeindex .hitline { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+.t-codeindex .hitline .loc { color: var(--text); }
+.t-codeindex .hitline strong { font-weight: 600; }
+.t-codeindex .hitmeta { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-3); }
+.t-codeindex .snip {
+  margin: var(--s1) 0 0;
+  padding: var(--s2) var(--s3);
+  background: var(--bg-sunken);
+  border-radius: var(--r-ctl);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-table);
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* drawer content. */
+.t-codeindex .kv {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: var(--s2) var(--s3);
+  margin: 0 0 var(--s4);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+.t-codeindex .kv dt { color: var(--text-3); }
+.t-codeindex .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.t-codeindex .kv .num { font-variant-numeric: tabular-nums; }
+.t-codeindex .errtext { color: var(--error); overflow-wrap: anywhere; }
+
+/* phones. */
+@media (max-width: 899px) {
+  .t-codeindex .fbar :is(input, select) { height: 44px; min-width: 0; max-width: 100%; font-size: var(--fs-section); }
+  .t-codeindex .kv { grid-template-columns: 120px minmax(0, 1fr); }
+  .t-codeindex .watchers { gap: var(--s2); }
+}
+
+@media (max-width: 719px) {
+  .t-codeindex .health { padding: var(--s2) var(--s3); }
+  .t-codeindex .watchers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .t-codeindex .watchers > :only-child { grid-column: 1 / -1; }
+  .t-codeindex :is(.health, .watchers, .hitline, .lsp-meta) { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 480px) {
+  .t-codeindex .fbar :is(select, input[type="search"]) { flex: 1 1 100%; }
+}
+
+/* Index selection, delete progress and disabled-action explanations. */
+.t-codeindex .v2-tablebar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s2); }
+.t-codeindex .v2-bulk { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); min-width: 0; max-width: 100%; box-sizing: border-box; }
+.t-codeindex .v2-bulk .btn { max-width: 100%; white-space: normal; }
+.t-codeindex .col-check { width: 40px; text-align: center; }
+.t-codeindex .delete-status { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); min-width: 0; }
+.t-codeindex .delete-status [role="alert"], .t-codeindex .delete-message { color: var(--error); overflow-wrap: anywhere; }
+.t-codeindex .delete-disabled-reason { display: block; max-width: 13rem; overflow-wrap: anywhere; }
+.t-codeindex .row-actions { display: flex; flex-wrap: wrap; gap: var(--s1); max-width: 100%; white-space: normal; }
+.t-codeindex .col-actions { white-space: normal; }
+
+/* Destructive confirmation dialog. */
+#overlays .delete-dialog,
+#overlays .delete-dialog ~ .overlay-backdrop,
+.overlay-backdrop:has(.delete-dialog) { pointer-events: auto; }
+#overlays .delete-dialog {
+  position: fixed; z-index: 31; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+  width: min(36rem, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
+  background: var(--bg-surface); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--r-panel); box-shadow: var(--shadow-float); padding: var(--s5);
+}
+#overlays .delete-title { margin: 0 0 var(--s3); font-size: var(--fs-section); line-height: var(--lh-section); }
+#overlays .delete-warning, #overlays .typed-warning { margin: 0 0 var(--s3); color: var(--text-2); line-height: var(--lh-body); }
+#overlays .delete-list { list-style: none; padding: 0; margin: 0 0 var(--s4); max-height: min(40vh, 18rem); overflow: auto; }
+#overlays .delete-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); border-bottom: 1px solid var(--line); padding: var(--s2) 0; font-size: var(--fs-table); }
+#overlays .delete-list .mono { overflow-wrap: anywhere; }
+#overlays .watcher-warning { color: var(--warn); overflow-wrap: anywhere; }
+#overlays .delete-typed { display: block; width: 100%; min-width: 0; margin-bottom: var(--s4); }
+#overlays .delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s2); }
+@media (max-width: 899px) {
+  .t-codeindex .v2-bulk { width: 100%; }
+  .t-codeindex .v2-bulk .btn { min-height: 44px; }
+  #overlays .delete-dialog { padding: var(--s4); }
+  #overlays .delete-actions { justify-content: stretch; }
+  #overlays .delete-actions .btn { flex: 1 1 100%; min-height: 44px; }
+}
+
+.ci-purge:disabled { cursor: progress; }
+#overlays .ci-purge { margin-top: var(--s2); }

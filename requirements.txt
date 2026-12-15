@@ -1,0 +1,9 @@
+numpy
+onnxruntime
+tokenizers
+huggingface-hub
+httpx
+socksio
+pysocks
+pyyaml
+pytest

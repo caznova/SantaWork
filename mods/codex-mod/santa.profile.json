@@ -1,0 +1,7 @@
+{
+  "harness": "codex",
+  "skillRoots": [
+    "${CODEX_HOME:-~/.codex}/skills",
+    "~/.agents/skills"
+  ]
+}

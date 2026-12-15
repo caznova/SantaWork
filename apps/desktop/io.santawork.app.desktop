@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SantaWork
+GenericName=Mission Control
+Comment=SantaWork Mission Control with background server and system tray
+Exec=santawork-linux.sh
+Icon=santawork
+Terminal=false
+Categories=Development;
+Keywords=santawork;agents;mission;control;
+StartupNotify=true
+StartupWMClass=SantaWork

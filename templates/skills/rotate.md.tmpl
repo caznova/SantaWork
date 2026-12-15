@@ -1,0 +1,35 @@
+---
+description: 🔄 Skip the next model in the fast pool
+allowed-tools: Bash(node:*)
+argument-hint: '[fast]'
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  🔄 Skip the next model in SantaClaude's round-robin `fast` pool.
+  Use when the user runs {{SLASH_EXAMPLES}} or asks to skip the next swarm model.
+---
+
+# SantaClaude Rotate Fast Pool (`{{SLASH_CMD}}`)
+
+Advance the round-robin cursor in the `fast` model pool to skip the next model.
+
+## Arguments
+
+`{{ARGUMENT_HINT}}` (optional, defaults to `fast`)
+
+## Steps
+
+Run `rotate` {{LAUNCH_INSTRUCTION}}:
+
+```sh
+{{CLI_REF}} rotate {{ARGUMENT_HINT}}
+```
+
+{{command}}
+!`{{CLI_REF}} rotate $ARGUMENTS`
+
+{{shared}}
+Report the result above in one line. Only **fast** has a turn order to skip: **pinned** draws randomly from each job card (skipping recently failed models), so there is nothing to rotate (see `{{SLASH_POOL}}`).

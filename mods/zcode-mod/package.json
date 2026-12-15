@@ -1,0 +1,7 @@
+{
+  "name": "@santaclaude/zcode-mod",
+  "private": true,
+  "scripts": {
+    "test": "node ./test/test_adapter.cjs"
+  }
+}

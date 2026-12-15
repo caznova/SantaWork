@@ -1,0 +1,8 @@
+{
+  "harness": "zcode",
+  "skillRoots": [
+    "~/.zcode/skills",
+    "~/.zcode/cli/skills",
+    "~/.agents/skills"
+  ]
+}

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · SantaClaude Blueprint</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: -apple-system, BlinkMacSystemFont, "Sarabun", "Noto Sans Thai", "Segoe UI", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #1A1A18;
+      background: #F7F7F5;
+      --accent: #2457C5;
+      --line: #E2E2DE;
+      --secondary: #5C5C57;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.6; }
+    main { max-width: 34rem; margin: clamp(32px, 12vh, 144px) auto; padding-inline: 24px; }
+    header { border-top: 1px solid var(--line); padding-top: 16px; }
+    .eyebrow {
+      margin: 0 0 16px;
+      color: var(--secondary);
+      font: 0.875rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+    h1 { margin: 0 0 24px; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.35; }
+    form { display: grid; gap: 8px; }
+    label { font-weight: 600; }
+    input, button { min-height: 44px; border-radius: 4px; font: inherit; }
+    input { width: 100%; padding: 8px 16px; border: 1px solid #7A7A74; background: #FFF; color: inherit; }
+    button {
+      justify-self: start;
+      margin-top: 8px;
+      padding: 8px 24px;
+      border: 1px solid transparent;
+      background: var(--accent);
+      color: #FFF;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .error { margin: 0 0 16px; padding: 8px 16px; border: 1px solid #C2410C; background: #FFF3ED; color: #C2410C; }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--secondary); font-size: 0.875rem; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none; transition: none; }
+    }
+    @media print {
+      :root { color: #1A1A18; background: #FFF; }
+      main { margin: 0; padding: 0; }
+      form, .error { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow" lang="en">SantaClaude · System Blueprint</p>
+      <h1>Enter the password to view the system diagrams</h1>
+    </header>
+    <!-- ERROR_BANNER -->
+    <form method="post" action="/unlock">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" required autofocus autocomplete="current-password">
+      <button type="submit">Open diagrams</button>
+    </form>
+    <footer>Internal architecture documentation — please enter the provided password</footer>
+  </main>
+</body>
+</html>

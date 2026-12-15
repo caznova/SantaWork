@@ -1,0 +1,6 @@
+{
+  "harness": "pi",
+  "skillRoots": [
+    "~/.pi/agent/skills"
+  ]
+}

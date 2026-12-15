@@ -1,0 +1,9 @@
+.t-proxies { display: grid; justify-items: start; gap: 1rem; max-width: 52rem; }
+.t-proxies form { width: 100%; }
+.t-proxies fieldset { display: grid; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; }
+.t-proxies legend { font-weight: 600; padding-inline: .35rem; }
+.t-proxies label { display: grid; gap: .25rem; overflow-wrap: anywhere; }
+.t-proxies .t-proxy-check, .t-proxy-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.t-proxies input:not([type=checkbox]) { width: 100%; padding: .45rem .55rem; font: inherit; }
+.t-proxy-list { display: grid; gap: .5rem; width: 100%; }
+.t-proxy-list .btn { flex-wrap: wrap; justify-content: start; text-align: left; overflow-wrap: anywhere; white-space: normal; }

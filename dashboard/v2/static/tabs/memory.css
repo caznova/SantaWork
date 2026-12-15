@@ -1,0 +1,224 @@
+/* Memory tab — scoped to the V2 mount; all colours and spacing use base.css tokens. */
+.t-memory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.memory-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+
+.memory-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 120px;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.memory-facets,
+.memory-mode,
+.memory-pager,
+.memory-detail-actions,
+.memory-form-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.memory-facets {
+  justify-content: flex-end;
+}
+
+.memory-mode {
+  gap: var(--s1);
+  padding-left: var(--s2);
+  border-left: 1px solid var(--line);
+}
+
+.memory-muted {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.memory-excerpt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.memory-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.memory-scope-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+}
+
+.memory-kind {
+  display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+}
+
+.memory-time {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+.memory-service-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding: var(--s2) var(--s3);
+  color: var(--text-2);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.memory-pager {
+  justify-content: flex-end;
+  padding: 0 var(--s1);
+}
+
+.memory-detail,
+.memory-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.memory-detail-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.memory-full-text {
+  margin: 0;
+  padding: var(--s3);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+
+.memory-metadata {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+
+.memory-meta-row {
+  display: grid;
+  grid-template-columns: minmax(92px, 1fr) minmax(0, 2fr);
+  gap: var(--s3);
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.memory-meta-row dt { color: var(--text-3); }
+.memory-meta-row dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.memory-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  color: var(--text-2);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.memory-form textarea {
+  min-height: calc(var(--s7) * 2);
+  resize: vertical;
+}
+
+.memory-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.memory-checkbox {
+  flex-direction: row !important;
+  align-items: center;
+  color: var(--text) !important;
+}
+
+.memory-checkbox input { accent-color: var(--accent); }
+
+.memory-form-actions {
+  justify-content: flex-end;
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 899px) {
+  .memory-toolbar { align-items: stretch; flex-direction: column; }
+  .memory-facets > .btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .t-memory .v2-chip { max-width: 100%; height: auto; overflow-wrap: anywhere; }
+  .t-memory .v2-chip-x { flex: 0 0 44px; height: 44px; }
+  .memory-form :is(input:not([type="checkbox"]), select) { height: 44px; }
+  .memory-form :is(input:not([type="checkbox"]), select, textarea) { font-size: var(--fs-section); }
+  .memory-facets { justify-content: flex-start; }
+  .memory-mode { padding-left: 0; border-left: 0; }
+  .memory-form-grid { grid-template-columns: 1fr; }
+  .memory-meta-row { grid-template-columns: 1fr; gap: var(--s1); }
+}
+
+@media (max-width: 719px) {
+  .memory-toolbar { gap: var(--s2); padding: var(--s2) var(--s3); }
+  .memory-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: baseline; gap: var(--s2); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+}
+
+@media (max-width: 520px) {
+  .memory-facets, .memory-mode { width: 100%; }
+  .memory-facets > .btn { flex: 1 1 100%; justify-content: space-between; }
+  .memory-mode .btn { flex: 1 1 0; }
+  .memory-pager { justify-content: space-between; }
+}

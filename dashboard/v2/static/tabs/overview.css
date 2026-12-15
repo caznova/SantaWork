@@ -1,0 +1,414 @@
+/* Operational overview: compact exception-first layout, scoped to this route only. */
+.t-overview {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.t-overview > * {
+  min-width: 0;
+}
+
+.t-overview .ov-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+
+.t-overview .ov-metric {
+  min-width: 0;
+  padding: 8px 12px;
+  border-left: 1px solid var(--line);
+}
+
+.t-overview .ov-metric:first-child { border-left: 0; }
+.t-overview .ov-metric .kpi-value { font-size: 20px; line-height: 24px; }
+.t-overview .ov-metric.is-running { background: var(--accent-weak); }
+.t-overview .ov-metric.is-warn { box-shadow: inset 0 -2px 0 var(--warn); }
+.t-overview .ov-metric.is-error { box-shadow: inset 0 -2px 0 var(--error); }
+
+.t-overview .ov-metric-label {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-overview .ov-metric .caption {
+  min-height: calc(var(--lh-caption) * 2);
+  margin-top: var(--s1);
+}
+
+.t-overview .ov-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.t-overview .ov-actions { padding-bottom: 0; }
+
+.t-overview .ov-action-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.t-overview .ov-action {
+  display: grid;
+  grid-template-columns: minmax(112px, auto) minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+}
+
+.t-overview .ov-action-body {
+  display: grid;
+  min-width: 0;
+}
+
+.t-overview .ov-action-what,
+.t-overview .ov-action-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-overview .ov-action-what { font-size: var(--fs-table); }
+.t-overview .ov-action-detail { color: var(--text-3); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.t-overview .ov-action-time { color: var(--text-3); font-size: var(--fs-caption); white-space: nowrap; }
+.t-overview .ov-action-link { font-size: var(--fs-table); white-space: nowrap; }
+
+.t-overview .ov-triage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.t-overview .ov-clear,
+.t-overview .ov-inline-empty {
+  color: var(--text-2);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.t-overview .ov-clear {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s4) 0 var(--s5);
+}
+
+/* Running now: indented outline tree (no canvas). Guides are 1px lines on the
+   nested lists; every row is a link or a toggle button, readable at 375 px. */
+.t-overview .ov-tree,
+.t-overview ul.ov-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.t-overview .ov-tree .ov-tree {
+  position: relative;
+  padding-left: 22px;
+}
+
+.t-overview .ov-tree .ov-tree > li {
+  position: relative;
+  min-width: 0;
+}
+
+/* vertical guide from the parent down to this row (half a row on the last child) */
+.t-overview .ov-tree .ov-tree > li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 1px;
+  background: var(--line);
+}
+
+.t-overview .ov-tree .ov-tree > li:last-child::before {
+  bottom: auto;
+  height: 19px;
+}
+
+.t-overview .ov-tree .ov-tree > li::after {
+  content: "";
+  position: absolute;
+  top: 19px;
+  left: 9px;
+  width: 10px;
+  height: 1px;
+  background: var(--line);
+}
+
+.t-overview .ov-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  width: 100%;
+  min-height: 38px;
+  padding: var(--s1) var(--s2) var(--s1) 0;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.t-overview .ov-row:hover {
+  background: var(--bg-sunken);
+}
+
+.t-overview .ov-row .v2-status {
+  flex: 0 0 auto;
+  margin-top: 3px;
+}
+
+.t-overview .ov-row-caret {
+  flex: 0 0 auto;
+  width: 12px;
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: var(--lh-caption);
+}
+
+.t-overview .ov-row-main {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.t-overview .ov-row-label {
+  overflow: hidden;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-overview .ov-row.is-project .ov-row-label,
+.t-overview .ov-row.is-boss .ov-row-label {
+  font-weight: 600;
+}
+
+.t-overview .ov-row.is-pipeline .ov-row-label {
+  font-weight: 500;
+}
+
+.t-overview .ov-row-sub {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-overview .ov-row-sub.mono {
+  font-family: var(--font-mono);
+}
+
+.t-overview .ov-row-model {
+  flex: 0 1 auto;
+  max-width: 200px;
+  overflow: hidden;
+  align-self: center;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-overview .ov-row-time {
+  flex: 0 0 auto;
+  align-self: center;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.t-overview .ov-tree-note {
+  min-height: 28px;
+  padding: var(--s1) 0;
+  color: var(--text-3);
+}
+
+.t-overview .ov-tree-hidden {
+  margin: var(--s2) 0 0;
+  padding: 0 0 var(--s2);
+  color: var(--text-3);
+}
+
+.t-overview .ov-svc-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin: var(--s2) 0;
+}
+
+.t-overview .ov-svc-short { display: none; }
+.t-overview .ov-svc-pills { color: var(--text-2); }
+.t-overview .ov-svc-toggle { margin-left: auto; }
+
+.t-overview .ov-service-table-wrap { overflow-x: auto; }
+
+.t-overview .ov-service-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.t-overview .ov-service-table th,
+.t-overview .ov-service-table td {
+  height: 40px;
+  padding: 0 var(--s2);
+  border-top: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.t-overview .ov-service-table th {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.t-overview .ov-service-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.t-overview .ov-partial {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: var(--bg-sunken);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-panel);
+}
+
+/* Touch hit targets: ≥ 44 px rows under 900 px; tree guides follow the row centre. */
+@media (max-width: 900px) {
+  .t-overview .ov-row { min-height: 44px; }
+  .t-overview .ov-tree .ov-tree > li:last-child::before { height: 22px; }
+  .t-overview .ov-tree .ov-tree > li::after { top: 22px; }
+}
+
+@media (max-width: 1100px) {
+  .t-overview .ov-row-model { display: none; }
+}
+
+@media (max-width: 720px) {
+  .t-overview .ov-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .t-overview .ov-metric {
+    padding: 6px 8px;
+  }
+  .t-overview .ov-metric:nth-child(4) { border-left: 0; border-top: 1px solid var(--line); }
+  .t-overview .ov-metric:nth-child(5) { border-top: 1px solid var(--line); grid-column: span 2; }
+  .t-overview .ov-metric .caption {
+    display: none;
+  }
+  .t-overview .ov-action { grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: var(--s2); padding: var(--s2) 0; }
+  .t-overview .ov-action-time { grid-column: 2; }
+  .t-overview .ov-triage { grid-column: 2; }
+  .t-overview .ov-svc-long { display: none; }
+  .t-overview .ov-svc-short { display: inline; }
+  .t-overview .ov-row { gap: var(--s2); }
+  .t-overview .ov-row-model { display: none; }
+  .t-overview .ov-row-time { font-size: var(--fs-caption); }
+  .t-overview .ov-tree .ov-tree { padding-left: 16px; }
+  .t-overview .ov-tree .ov-tree > li::before { left: 6px; }
+  .t-overview .ov-tree .ov-tree > li::after { left: 6px; width: 8px; }
+  .t-overview .ov-service-table th,
+  .t-overview .ov-service-table td { padding: 0 var(--s1); }
+}
+
+.t-overview .ov-goal-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+.t-overview .ov-goal-card {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r2, 8px);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+.t-overview .ov-goal-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.t-overview .ov-goal-project {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+.t-overview .ov-goal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-overview .ov-goal-pct {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.t-overview .ov-goal-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.t-overview .ov-goal-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #2563eb);
+  border-radius: 999px;
+}
+.t-overview .ov-goal-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+}
+.t-overview .ov-goal-next {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-overview .ov-goal-auto {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.t-overview .ov-goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-top: var(--s1);
+}

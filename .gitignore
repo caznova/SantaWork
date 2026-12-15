@@ -1,0 +1,78 @@
+# Environment and secrets
+.env
+*.env
+config/.env
+
+# Dependencies
+node_modules
+.pnpm-store/
+venv/
+.venv/
+venv-*/
+.venv-*/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Databases, sockets, logs
+*.sock
+*.db
+*.db-shm
+*.db-wal
+*.log
+logs/
+
+# Build artifacts
+dist/
+build/
+.worktrees/
+
+# Large binaries & caches
+tools/dotnet-sdk-*
+var/qdrant/
+var/models/
+archive-evidence/
+
+# Host-local pool configuration; santawork-example.json is the template.
+config/santawork.json
+config/santaclaude.json
+
+# Runtime state (never commit)
+.run/
+memories/
+services/code-index/mirror/
+services/code-index/staging/
+services/code-index/var/
+services/**/.qdrant-initialized
+services/worker-memory/backups/
+services/worker-memory/var/
+services/*/var/
+*.bak
+*.bak-*
+*.win.bak
+deploy-receipt.json
+smoke-results.json
+# Secrets / state / backups (server-local only)
+services/*/state/
+services/*/releases/
+services/*/backup/
+services/*/tls/
+services/*/evidence/
+services/*/private/
+services/*/etc/*.key
+services/*/etc/*.env
+services/*/etc/hostkeys/
+
+# Auth tokens & local certs
+*.token
+*.p12
+*.p12.pass
+
+# macOS
+.DS_Store
+
+# Claude Code agent worktrees (Agent tool isolation)
+.claude/worktrees/

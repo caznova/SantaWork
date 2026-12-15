@@ -1,0 +1,71 @@
+# Memory Gateway — Python 3.10 runtime (.venv310 on local host)
+#
+# WHY 3.10: the macOS Application Firewall on this host only admits inbound
+# connections to allowlisted binaries, and the Developer-ID-signed framework
+# python3.10 is the one available. MLX requires 3.11+, so the model runtime
+# lives in a SEPARATE process/venv (see requirements-embed-py311.txt) and this
+# process reaches it over loopback HTTP. Do NOT add mlx* here and do NOT import
+# app.embedder from this runtime -- it cannot work.
+#
+# Verified installed and exercised on 2026-09-16 (macOS 27, arm64, Python 3.10.11).
+# Validate with: python3 scripts/check_env.py
+
+# --- web layer -------------------------------------------------------------
+fastapi==0.118.0
+starlette==0.48.0
+uvicorn==0.37.0
+pydantic==2.11.9
+pydantic_core==2.33.2
+anyio==4.15.1
+h11==0.16.0
+sniffio==1.3.1
+click==8.5.0
+typing_extensions==4.16.0
+typing-inspection==0.4.4
+annotated-types==0.8.0
+
+# --- retrieval engine ------------------------------------------------------
+# mem0ai is the subordinate retrieval engine (SQLite remains the authority).
+# It is used ONLY via add(infer=False)/search/delete with local providers.
+mem0ai==0.1.118
+qdrant-client==1.15.1
+grpcio==1.84.0
+protobuf==5.29.6
+portalocker==3.2.0
+SQLAlchemy==2.0.54
+pytz==2026.3.post1
+numpy==2.2.6
+
+# --- http client stack (used by qdrant-client) -----------------------------
+httpx==0.28.1
+httpcore==1.0.9
+h2==4.4.1
+hpack==4.2.0
+hyperframe==6.1.0
+certifi==2026.7.22
+idna==3.19
+urllib3==2.8.0
+
+# --- transitively required by mem0ai's import graph ------------------------
+# openai and posthog are imported by mem0 at module load even though neither is
+# ever CALLED here: the LLM slot is app.mem0_engine.NullLLM (raises on use) and
+# telemetry is disabled before the mem0 import. Removing them breaks the import.
+openai==1.109.1
+posthog==7.54.0
+distro==1.9.0
+jiter==0.17.0
+backoff==2.2.1
+requests==2.34.2
+charset-normalizer==3.5.1
+tqdm==4.70.1
+six==1.17.0
+python-dateutil==2.9.0.post0
+PyYAML==6.0.3
+
+# --- test tooling (regression + acceptance suites) -------------------------
+pytest==8.3.5
+iniconfig==2.3.0
+pluggy==1.6.0
+packaging==26.3
+tomli==2.4.1
+exceptiongroup==1.3.1

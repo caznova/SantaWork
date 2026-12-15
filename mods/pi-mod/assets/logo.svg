@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- 12.5% margin baked in (16px each side -> 96x96 icon canvas) for light & dark themes -->
+  <rect x="16" y="16" width="96" height="96" rx="24" fill="#18181B" stroke="#EF4444" stroke-width="4"/>
+  <!-- Santa hat crown -->
+  <path d="M36 62C38 40 54 28 74 30C86 31 94 38 96 46L86 52C82 46 75 43 67 44C55 45 48 52 46 62H36Z" fill="#EF4444"/>
+  <!-- Hat pom-pom -->
+  <circle cx="96" cy="49" r="8" fill="#F8FAFC"/>
+  <!-- Hat brim -->
+  <rect x="30" y="60" width="60" height="12" rx="6" fill="#F8FAFC"/>
+  <!-- Mission Control swarm nodes -->
+  <circle cx="46" cy="86" r="6" fill="#FACC15"/>
+  <circle cx="64" cy="92" r="6" fill="#38BDF8"/>
+  <circle cx="82" cy="86" r="6" fill="#A855F7"/>
+  <path d="M51 88L59 91M69 91L77 88" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

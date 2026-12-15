@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Overview · SantaWork</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="base.css">
+  <!-- per-tab styles: scoped under .t-<id>, created empty so the link never 404s -->
+  <link rel="stylesheet" href="tabs/overview.css">
+  <link rel="stylesheet" href="tabs/chat.css">
+  <link rel="stylesheet" href="tabs/agents.css?v=sw3">
+  <link rel="stylesheet" href="tabs/swarm.css">
+  <link rel="stylesheet" href="tabs/pipelines.css">
+  <link rel="stylesheet" href="tabs/pool.css?v=sw3">
+  <link rel="stylesheet" href="tabs/providers.css?v=sw3">
+  <link rel="stylesheet" href="tabs/mesh.css?v=sw2">
+  <link rel="stylesheet" href="tabs/settings.css?v=sw3">
+  <link rel="stylesheet" href="tabs/proxies.css?v=sw3">
+  <link rel="stylesheet" href="tabs/memory.css">
+  <link rel="stylesheet" href="tabs/knowledge.css">
+  <link rel="stylesheet" href="tabs/skills.css">
+  <link rel="stylesheet" href="tabs/codeindex.css">
+</head>
+<body>
+  <a class="skip-link" href="#page">Skip to content</a>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Dashboard navigation">
+      <div class="sidebar-head">
+        <div class="brand">
+          <img class="brand-icon" src="favicon.png" alt="" width="22" height="22">
+          <span class="brand-name">SantaWork</span>
+        </div>
+        <button class="btn ghost rail-toggle" id="rail-toggle-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar"><svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="13" height="11" rx="2"/><path d="M6.5 3v11"/></svg></button>
+      </div>
+      <nav id="nav" aria-label="Sections"><!-- built by app.js from V2.register calls --></nav>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <button class="btn ghost menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">Menu</button>
+        <div class="topbar-status">
+          <span class="chip" id="swarm-chip"><span class="v2-status" data-state="idle"><span class="glyph" aria-hidden="true">○</span><span>starting…</span></span></span>
+          <span class="chip" id="source-chip" hidden></span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn ghost cmd-btn" id="cmd-btn" type="button" aria-label="Open command palette" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog"><kbd class="cmd-kbd">⌘K</kbd><svg class="cmd-icon" width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7.5" cy="7.5" r="4.5"/><path d="M11 11l3.5 3.5"/></svg></button>
+          <button class="btn ghost" id="theme-btn" aria-label="Colour theme">Auto</button>
+        </div>
+      </header>
+
+      <!-- loop-alert banner renders here only while a loop is active (app.js renderLoopAlert) -->
+      <div id="loop-alert-slot"></div>
+
+      <div class="page-head">
+        <div class="page-head-main">
+          <h1 id="page-title" tabindex="-1">Overview</h1>
+          <p class="page-purpose" id="page-purpose"></p>
+        </div>
+        <div class="page-head-side">
+          <a id="loop-caution" class="v2-status" data-state="warn" href="#/overview" aria-label="Caution: loop detected. View details on Now" hidden>▲ Caution</a>
+          <label class="search-box">
+            <span class="sr-only">Filter this page</span>
+            <input type="search" id="page-search" placeholder="Filter this page  ( / )" autocomplete="off">
+          </label>
+          <div class="page-actions" id="page-actions"><!-- tab page actions --></div>
+          <span class="freshness num" id="freshness" aria-live="off"></span>
+        </div>
+      </div>
+
+      <nav id="subnav-bar" class="subnav-bar" aria-label="Workspace sections" hidden></nav>
+
+      <main class="page" id="page" tabindex="-1" aria-label="Page content"></main>
+    </div>
+  </div>
+
+  <nav id="bottom-nav" class="bottom-nav" aria-label="Primary workspaces"><!-- built by app.js --></nav>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div id="overlays"></div>
+  <div class="sr-only" id="live" aria-live="polite"></div>
+
+  <script src="app.js?v=sw3"></script>
+  <!-- tabs: each file calls V2.register({id, title, group, purpose, keys, mount}) at load time -->
+  <script src="tabs/overview.js"></script>
+  <script src="tabs/chat.js"></script>
+  <script src="tabs/agents.js?v=sw3"></script>
+  <script src="tabs/swarm.js"></script>
+  <script src="tabs/pipelines.js"></script>
+  <script src="tabs/pool.js?v=sw3"></script>
+  <script src="tabs/providers.js?v=sw3"></script>
+  <script src="tabs/mesh.js?v=sw3"></script>
+  <script src="tabs/settings.js?v=sw3"></script>
+  <script src="tabs/proxies.js?v=sw3"></script>
+  <script src="tabs/memory.js"></script>
+  <script src="tabs/knowledge.js"></script>
+  <script src="tabs/skills.js?v=sw3"></script>
+  <script src="tabs/codeindex.js?v=sw3"></script>
+</body>
+</html>

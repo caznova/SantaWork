@@ -1,0 +1,40 @@
+---
+description: 🔍 Pre-merge diff inspector
+allowed-tools: Bash(git diff:*), Bash(git status:*)
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  🔍 Pre-merge diff inspector for reviewing uncommitted working-tree changes before committing or merging.
+  Use when the user runs {{SLASH_EXAMPLES}} or asks for a SantaClaude pre-merge diff check.
+---
+
+# SantaClaude Pre-Merge Diff Inspector (`{{SLASH_CMD}}`)
+
+Inspect the current working tree and condensed `HEAD` diff before committing or merging.
+
+## Steps
+
+Collect working-tree status and condensed diff via `{{SHELL_TOOL}}`:
+
+```sh
+git status --short | head -40 && echo "=== STAT ===" && git diff HEAD --stat | tail -20 && echo "=== DIFF ===" && git diff HEAD -U1 | head -200
+```
+
+{{command}}
+Working tree:
+
+!`git status --short | head -40`
+
+Diff (HEAD, condensed):
+
+!`git diff HEAD --stat | tail -20`
+!`git diff HEAD -U1 | head -200`
+
+{{shared}}
+Review the diff above for bugs, leftover debug code, or secrets. Report findings, then ask whether to commit.
+
+{{skill}}
+Include unintended behavioral changes, temporary scaffolding, hardcoded tokens and `.env` leaks in the review.

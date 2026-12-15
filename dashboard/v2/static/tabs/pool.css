@@ -1,0 +1,1083 @@
+/* Models workspace (DESIGN.md §3 tokens only) */
+
+.t-pool {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.t-pool .t-harness-panel {
+  padding: var(--s3);
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+}
+.t-pool .t-harness-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+.t-pool .t-harness-head .btn { min-width: var(--s6); }
+.t-pool .t-harness-desc { margin: var(--s2) 0 0; color: var(--text-2); }
+.t-pool .t-harness-warn { margin-top: var(--s2); }
+.t-pool .t-pools-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding-top: var(--s3);
+  border-top: 1px solid var(--line);
+}
+.t-pool-mob-tabs, .t-pool-mob-toolbar { display: none; }
+
+.t-pool-sticky-bar {
+  position: sticky;
+  bottom: calc(var(--bottom-nav-h, 0px) + var(--s2));
+  z-index: 15;
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 100%;
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+}
+.t-pool-sticky-bar .caption { margin-right: auto; color: var(--text); }
+
+.t-pool-picker-filters {
+  position: sticky;
+  top: calc(-1 * var(--s4));
+  z-index: 1;
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s2) 0;
+  background: var(--bg-surface);
+}
+.t-pool-picker input, .t-pool-picker select { min-width: 0; width: 100%; min-height: 32px; }
+.t-pool-picker-chips { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.t-pool-picker-chips .btn[aria-pressed="true"], .t-pool-mob-tabs .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--text);
+}
+.t-pool-picker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.v2-drawer:has(.t-pool-picker) .v2-drawer-title { overflow-wrap: anywhere; }
+
+.t-pool .t-pool-tag.pi-only, .t-pool .t-pool-tag.skipped {
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  border-radius: var(--r-ctl);
+}
+.t-pool .t-pool-row.is-skipped, .t-pool .t-fast-row.is-skipped, .t-pool .t-pin-row.is-skipped { opacity: .9; }
+
+/* ── sticky catalog | (fast full-width, then pinned full-width) ── */
+
+.t-pool-editor {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.6fr);
+  grid-template-areas:
+    "cat pools"
+    "cat pinned";
+  gap: var(--s3);
+  align-items: start;
+}
+
+.t-pool-catalog {
+  grid-area: cat;
+  /* stays in view while a model is dragged down to a job card */
+  position: sticky;
+  top: calc(var(--header-h) + var(--s3));
+  align-self: start;
+  max-height: calc(100vh - var(--header-h) - 2 * var(--s3));
+  max-height: calc(100dvh - var(--header-h) - 2 * var(--s3));
+}
+
+.t-pool-pools {
+  grid-area: pools;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  align-items: start;
+  min-width: 0;
+}
+
+.t-pool-pinned { grid-area: pinned; }
+
+.t-pool-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2);
+  align-items: start;
+}
+
+/* ── mode ticks + the priority line ── */
+
+.t-pool-priority {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.t-mode-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.t-mode-label input { margin: 0; }
+.t-mode-label input[aria-disabled="true"] { cursor: not-allowed; }
+
+.t-mode-reason {
+  margin: 0;
+  color: var(--warn);
+}
+
+.t-pool-off-tag {
+  color: var(--text-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  padding: 0 var(--s1);
+}
+
+.t-pool-col.is-off .t-pool-head .section-title { color: var(--text-2); }
+
+.t-pool-chance-word { color: var(--text-3); margin-left: auto; }
+
+.t-pool-fixed-effort {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.t-pool-effort-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-2);
+}
+
+.t-pool-fast-effort {
+  width: 88px;
+  min-height: 28px;
+  font-size: var(--fs-caption);
+}
+
+.t-pool-subcap {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.t-pool-tier-note {
+  margin: 0;
+  color: var(--text-3);
+}
+
+.t-pool-refusal {
+  margin: 0;
+  color: var(--error);
+}
+
+.t-pool-col {
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s2);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.t-pool-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 24px;
+}
+
+.t-pool-head .section-title {
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.t-pool-head-err {
+  flex: 1 1 100%;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--error);
+}
+
+.t-pool-hint { margin: 0; }
+
+.t-pool-status { display: inline-flex; align-items: center; }
+
+/* ── catalog list ── */
+
+.t-pool-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* a scrolling flex column shrinks its items by default, which clips a two-line catalog row */
+.t-pool-list > * { flex: 0 0 auto; }
+
+.t-pool-cat-section,
+.t-pool-cat-provider,
+.t-pool-cat-subgroup-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.t-pool-cat-group {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  color: var(--text-3);
+  margin: var(--s2) 0 var(--s1);
+  padding: 0 var(--s1);
+}
+.t-pool-cat-group:first-child { margin-top: 0; }
+
+.t-pool-cat-provider > .t-pool-cat-group {
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text-2);
+  margin-top: var(--s2);
+}
+
+.t-pool-cat-subgroup-wrap {
+  margin-left: var(--s3);
+}
+
+.t-pool-cat-subgroup {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  color: var(--text-3);
+  margin: var(--s1) 0 var(--s1);
+  padding: 0 var(--s1);
+}
+
+.t-pool-cat-item {
+  display: flex;
+  flex-wrap: wrap; /* tags and controls wrap without covering the model name */
+  flex: 0 0 auto; /* keep wrapped rows from shrinking in the scrolling catalog */
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-height: 28px;
+  padding: 2px var(--s1) 2px var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  cursor: grab;
+}
+.t-pool-cat-item:hover { border-color: var(--accent); }
+.t-pool-cat-item.denied { opacity: 0.55; cursor: not-allowed; }
+.t-pool-cat-item.denied:hover { border-color: var(--line); }
+
+.t-pool-cat-name {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-pool-cat-tiers {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-3);
+}
+
+.t-pool-cat-add { flex: 0 0 auto; }
+
+.t-pool-cat-err {
+  margin-bottom: var(--s1);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--warn);
+}
+
+.t-pool-tag {
+  flex: 0 0 auto;
+  font-size: var(--fs-caption);
+  line-height: 14px;
+  padding: 0 var(--s1);
+  border-radius: 999px; /* pill: tags/chips only */
+  background: var(--bg-sunken);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+}
+.t-pool-tag.no { color: var(--error); }
+.t-pool-tag:empty { visibility: hidden; padding: 0; background: transparent; }
+
+/* ── drop zone + pool rows ── */
+
+.t-pool-drop {
+  flex: 1;
+  min-height: var(--s7);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-ctl);
+  padding: var(--s1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.t-pool-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+
+/*
+ * Row, two lines (one line crams the model id):
+ *   line 1: model name (full id, may wrap) · provider tag · next word · remove, far right
+ *   line 2: weight slider (flex 1) · weight value · share % · effort
+ * The slider IS the bar — no separate share-of-pool length bar (never two bars).
+ */
+.t-pool-row {
+  display: flex;
+  flex: 0 0 auto; /* the drop zone scrolls; rows never squash */
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  cursor: grab;
+}
+.t-pool-row.has-err { border-color: var(--error); }
+
+.t-pool-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.t-pool-name {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere; /* the full model id always shows; it wraps, never truncates */
+}
+
+/* the muse caveat is a full sentence: its own line, so the model id keeps its width */
+.t-pool-row-top .t-pool-tag.muse,
+.t-pin-main .t-pool-tag.muse,
+.t-fast-row .t-pool-tag.muse {
+  flex: 1 1 100%;
+  white-space: normal;
+}
+
+.t-pool-next {
+  flex: 0 0 auto;
+  font-size: var(--fs-caption);
+  line-height: 14px;
+  padding: 0 var(--s1);
+  border-radius: 999px;
+  color: var(--ok);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Usage-limit bench tag: ⏸ glyph + word + time, never colour alone (DESIGN.md §3) */
+.t-pool-benched {
+  flex: 0 0 auto;
+  font-size: var(--fs-caption);
+  line-height: 14px;
+  padding: 0 var(--s1);
+  border-radius: 999px;
+  color: var(--warn);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.t-pool-rel {
+  flex: 0 0 auto;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.t-pool-benched-note {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.t-pool-row-ctl {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+/* A 4px track centered inside the full slider hit target. */
+.t-pool-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  accent-color: var(--accent); /* engines without the pseudo styling still get the accent */
+  cursor: pointer;
+}
+.t-pool-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--r-ctl);
+  background: var(--line);
+}
+.t-pool-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-surface);
+  background: var(--accent);
+  margin-top: -8px;
+}
+.t-pool-slider::-moz-range-track {
+  height: 4px;
+  border-radius: var(--r-ctl);
+  background: var(--line);
+}
+.t-pool-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-surface);
+  background: var(--accent);
+}
+
+.t-pool-wval {
+  flex: 0 0 auto;
+  min-width: 26px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-pool-pct {
+  flex: 0 0 auto;
+  min-width: 34px;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-pool-effort {
+  flex: 0 0 auto;
+  width: 88px;
+  font-size: var(--fs-caption);
+}
+
+.t-pool-x {
+  flex: 0 0 auto;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  font-size: var(--fs-body);
+  line-height: 1;
+  margin-left: auto;
+}
+
+.t-pool-row-err {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--error);
+}
+
+/* ── logs ── */
+
+.t-pool-log {
+  max-height: 24vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+.t-pool-chg { padding: 1px 0; }
+.t-pool-chg.add { color: var(--ok); }
+.t-pool-chg.del { color: var(--error); }
+.t-pool-chg.mod { color: var(--warn); }
+
+.t-pool-hist {
+  padding: var(--s1) 0;
+  border-bottom: 1px dashed var(--line);
+}
+.t-pool-hist:last-child { border-bottom: 0; }
+.t-pool-hist strong {
+  font-family: var(--font-ui);
+  font-weight: 500;
+}
+
+/* ── usage section ── */
+
+.t-pool-usage-head {
+  justify-content: space-between;
+  align-items: center;
+}
+
+.t-pool-usage-titles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+}
+
+.t-pool-seg {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.t-pool-seg .btn { border-radius: 0; min-height: 32px; }
+.t-pool-seg .btn:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+.t-pool-seg .btn:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
+.t-pool-seg .btn + .btn { border-left: none; }
+.t-pool-seg .btn[aria-pressed="true"] {
+  background: var(--accent-weak);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.t-pool-usage-body .v2-tablebox {
+  margin-bottom: 0;
+}
+
+.t-pool-usage-model {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.t-pool-err-rate {
+  font-variant-numeric: tabular-nums;
+}
+
+.t-pool-last-err {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t-pool-err-outcome {
+  color: var(--error);
+  font-weight: 500;
+}
+
+/* ── pinned: a wrapping grid of job cards (names as chips, one model list per card, picked at random) ── */
+
+.t-pin { min-width: 0; }
+
+.t-pin-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.t-pin-controls .t-pin-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text);
+  cursor: pointer;
+}
+.t-pin-controls .t-pin-label input { margin: 0; }
+
+.t-pin-default-label,
+.t-pin-default-boss-label { flex: 1 1 260px; min-width: 0; }
+
+.t-pin-default {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 280px;
+  min-height: 32px;
+}
+
+.t-pin-privacy,
+.t-pin-privacy-fallback {
+  flex: 1 1 100%;
+  margin: 0;
+  max-width: 72ch;
+  color: var(--text-2);
+}
+
+/* as many columns as fit from 260px up; never a sideways scroll, the card grows taller instead */
+.t-pin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.t-pin-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  min-width: 0;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.t-pin-card.over {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.t-pin-card.has-err { border-color: var(--error); }
+
+.t-pin-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+}
+
+.t-pin-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  padding: var(--s1) var(--s2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: 600;
+  color: var(--text);
+}
+.t-pin-title:hover { border-color: var(--line); }
+.t-pin-title:focus { border-color: var(--accent); background: var(--bg-surface); }
+
+.t-pin-desc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.t-pin-card-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  padding: var(--s1) var(--s2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text);
+}
+
+.t-pin-count {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── job-name chips ── */
+
+.t-pin-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.t-pin-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s1);
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-sunken);
+  padding: 0 var(--s1) 0 0;
+}
+.t-pin-chip.is-open {
+  flex: 1 1 100%;
+  padding-bottom: var(--s2);
+  border-color: var(--accent);
+}
+.t-pin-chip.dragging { opacity: 0.5; }
+
+.t-pin-chip-btn {
+  border: 0;
+  background: transparent;
+  padding: var(--s1) var(--s2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text);
+  cursor: grab;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.t-pin-chip-btn:hover { color: var(--accent); }
+
+.t-pin-chip-x {
+  border: 0;
+  background: transparent;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  font-size: var(--fs-body);
+  line-height: 1;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.t-pin-chip-x:hover { color: var(--error); }
+
+.t-pin-chip-warn {
+  flex: 1 1 100%;
+  padding: 0 var(--s2);
+  color: var(--warn);
+}
+
+.t-pin-name-open {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: 0 var(--s2);
+  min-width: 0;
+}
+
+.t-pin-name-desc {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  padding: var(--s1) var(--s2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+}
+
+.t-pin-move-to {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 180px;
+  min-height: 32px;
+}
+
+.t-pin-name-form {
+  flex: 1 1 160px;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.t-pin-name-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-ctl);
+  background: transparent;
+  padding: var(--s1) var(--s2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+.t-pin-name-input:focus { border-style: solid; border-color: var(--accent); }
+
+/* ── the card's model list (number = position in the card only; picks are random, no weights) ── */
+
+.t-pin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.t-pin-row,
+.t-fast-row {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto; /* never shrink inside the scrolling drop zone */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-height: 40px;
+  padding: var(--s1) var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+  background: var(--bg-surface);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  cursor: grab;
+}
+
+/* fast is one compact line: `1  model  ↑ ↓ ×` — no weight, no share %, no bar */
+.t-fast-row {
+  flex-direction: row;
+}
+.t-pin-row.has-err,
+.t-fast-row.has-err { border-color: var(--error); }
+.t-pin-row.dragging,
+.t-fast-row.dragging { opacity: 0.5; }
+
+/* insertion line while dragging: where the model will land in the order */
+.t-pin-row.drop-before::before,
+.t-fast-row.drop-before::before,
+.t-pin-row.drop-after::after,
+.t-fast-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+}
+.t-pin-row.drop-before::before,
+.t-fast-row.drop-before::before { top: -3px; }
+.t-pin-row.drop-after::after,
+.t-fast-row.drop-after::after { bottom: -3px; }
+
+.t-pin-ord {
+  flex: 0 0 auto;
+  min-width: 20px;
+  text-align: right;
+  color: var(--text-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-pin-main {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.t-pin-agy-tiers {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-3);
+}
+
+.t-pin-ctl {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: auto;
+}
+.t-pin-ctl .t-pool-x { margin-left: 0; }
+
+.t-pin-move {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  font-size: var(--fs-body);
+  line-height: 1;
+}
+.t-pin-move[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+.t-pin-move[aria-disabled="true"]:hover { background: transparent; color: var(--text-2); }
+
+.t-pin-row-err { flex: 1 1 100%; }
+
+.t-pin-drop {
+  margin: 0;
+  padding: var(--s2);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-ctl);
+  color: var(--text-3);
+  text-align: center;
+}
+.t-pin-drop-empty {
+  padding: var(--s4) var(--s2);
+  font-size: var(--fs-table);
+  line-height: var(--lh-table);
+  color: var(--text-2);
+}
+
+.t-pin-warn {
+  margin: 0;
+  color: var(--warn);
+}
+
+.t-pin-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: auto;
+}
+.t-pin-card-foot .btn { min-height: 32px; }
+
+.t-pin-add {
+  align-self: start;
+  min-height: 40px;
+  border-style: dashed;
+}
+
+.t-pin-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s3);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-panel);
+  min-width: 0;
+}
+
+.t-pin-label {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.t-pin-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.t-pin-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 320px;
+  min-height: 32px;
+}
+
+.t-pin-msg {
+  margin: 0;
+  color: var(--text-3);
+}
+.t-pin-msg.err { color: var(--error); }
+
+/* ── responsive ── */
+
+@media (max-width: 899px) {
+  .page-actions:has(.t-pool-status) { flex-wrap: wrap; min-width: 0; }
+  .t-pool-mob-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s1);
+    padding: var(--s1);
+    border-radius: var(--r-panel);
+    background: var(--bg-sunken);
+  }
+  .t-pool-mob-tabs .btn { padding-inline: 0; }
+  .t-pool-mob-toolbar { display: flex; flex-wrap: wrap; gap: var(--s1); }
+  .t-pool-editor, .t-pool-pools { display: block; }
+  .t-pool-bottom { grid-template-columns: minmax(0, 1fr); }
+  .t-pool-catalog { position: static; max-height: none; margin-bottom: var(--s2); }
+  .t-pool-list { flex: 0 1 auto; max-height: 32vh; }
+  .t-pool-editor:not([data-catalog-open="true"]) .t-pool-catalog,
+  .t-pools-section:not([data-mob-tab="pinned"]) .t-pool-pinned,
+  .t-pools-section:not([data-mob-tab="fast"]) .t-pool-fast,
+  .t-pools-section:not([data-mob-tab="usage"]) :is(.t-pool-usage, .t-pool-bottom),
+  .t-pools-section:is([data-mob-tab="pinned"], [data-mob-tab="usage"]) .t-pool-pools,
+  .t-pools-section[data-mob-tab="usage"] :is(.t-pool-add-model, .t-pool-priority, .t-mode-reason, .t-pool-benched-note),
+  .t-pool-head .t-pool-add-model,
+  .t-pin-drop:not(.t-pin-drop-empty) { display: none; }
+  .t-pools-section[data-mob-tab="usage"] .t-pool-editor:not([data-catalog-open="true"]) { display: none; }
+  .t-pool-sticky-bar { align-self: stretch; }
+  .v2-drawer:has(.t-pool-picker) {
+    top: auto;
+    width: 100%;
+    max-height: 85dvh;
+    border-radius: var(--r-panel) var(--r-panel) 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .v2-drawer:has(.t-pool-picker) .v2-drawer-head .btn,
+  .t-pool-picker-chips .btn,
+  .t-pool-mob-toolbar .btn,
+  .t-pool .t-harness-head .btn { min-width: 44px; }
+  .t-pool-picker :is(input, select), .t-pool :is(input[type="text"], select) { font-size: 16px; }
+  .t-pool-picker :is(input, select), .t-pool-slider, .t-mode-label, .t-pin-controls .t-pin-label,
+  .t-pin-title, .t-pin-chip-btn { min-height: 44px; }
+  .t-pin-chip-btn { min-width: 44px; }
+  .t-pin-del { min-width: 44px; }
+  .t-pool-x { min-width: 44px; min-height: 44px; }
+  .t-pool-rel { min-height: 44px; }
+  .t-pool-seg .btn { min-height: 44px; }
+  .t-pin-move { min-width: 44px; min-height: 44px; }
+  .t-pin-card-foot .btn,
+  .t-pin-form .btn,
+  .t-pin-add,
+  .t-pin-input,
+  .t-pin-name-input,
+  .t-pin-card-desc,
+  .t-pin-name-desc,
+  .t-pin-default,
+  .t-pin-move-to,
+  .t-pool-fast-effort,
+  .t-pin-ctl .t-pool-effort { min-height: 44px; }
+  .t-pin-ctl { flex: 1 1 100%; justify-content: flex-end; }
+  .t-pin-chip-x { min-width: 44px; min-height: 44px; }
+}
+
+/* provider color strips (providerColor in pool.js) */
+.t-prov-strip { border-left: 4px solid var(--prov-color); padding-left: 8px; }
+.t-prov-badge { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; font-size: 0.85em;
+  border: 1px solid color-mix(in srgb, var(--prov-color) 45%, transparent);
+  background: color-mix(in srgb, var(--prov-color) 16%, transparent); }
+.t-prov-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--prov-color); }
+.t-pool-usage-model.t-prov-strip { display: inline-flex; align-items: center; gap: 6px; }
+
+.t-cli-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 8px 16px; margin-top: 8px; }
+.t-cli-path { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
+.t-cli-path > .caption { grid-column: 1 / -1; }
+.t-cli-path input { min-width: 0; width: 100%; }

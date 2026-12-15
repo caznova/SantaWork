@@ -1,0 +1,232 @@
+# Knowledge Gate rules (docs/knowledge-gate-design.md §4). The boss edits this file;
+# each distinct version is recorded in gate_rulesets and every decision names its rule.
+# Try a change first: POST /v1/knowledge/rules/dry-run replays stored proposals with it.
+#
+# Order: after stage n, rules with at_stage: n run top to bottom; rules without at_stage
+# run after S4. First match wins. A field a stage has not produced yet never matches.
+# Invariants (secrets, fabricated evidence, actor mismatch, shared/boss-authored changes,
+# injection, unattested actors, shared NEW from agents) are code and cannot be disabled here.
+schema: knowledge-gate/rules@1
+defaults: {action: queue_for_boss, trust: probation}
+queue: {sla_hours: 24, expire_days: 14, expire_action: auto_reject, max_open: 200}
+thresholds:
+  memory: {embedder: multilingual-e5-large, dup: 0.90, related: 0.86}   # live 2026-10-07: same 0.95, paraphrase 0.88, topic 0.84, unrelated 0.77
+  skill:  {embedder: qwen3-embedding, dup: 0.92, related: 0.78}
+  open_proposal_jaccard: 0.8
+floors:
+  memory: {correctness: 2, durability: 2, scope_fit: 2}
+  skill:  {correctness: 3, reusability: 3, actionability: 3}
+judge:
+  fast_pool: mode_routes.fast
+  strong_pool: shared_pool
+  adversary_distinct_from: [judge_model, producer_model]
+  escalate: {q_margin: 0.4, adversary_min: 0.6, ops_on_active: [update, delete], scopes: [shared]}
+  budget: {fast_calls_per_day: 400, strong_calls_per_day: 40, import_calls_per_day: 1000, per_envelope_calls: 12}
+  max_wait_hours: 6
+promotion:
+  memory: {min_injections: 3, min_units: 2, min_age_days: 3, auto: true}
+  skill:  {min_shadow_hits: 5, min_corroborations_or_trials: 1, auto: false}
+expiry: {probation_unused_days: 45, active_review_days: 180}
+
+rules:
+  # ---------- stage 1: hard junk, any actor (secrets are invariant I1) ----------
+  - id: R015-injection                    # first: an attack is recorded as one, not as a form error; the boss's own text is queued (I4 still blocks approve)
+    at_stage: 1
+    match: {tags_any: [injection_suspect], actor_kind: {not: [boss_human, boss_ui]}}
+    action: auto_reject
+    with: {reason: G19_injection, notify: true}
+  - id: R005-schema-incomplete            # update/delete without base, reason or rationale
+    at_stage: 1
+    match: {tags_any: [schema_incomplete]}
+    action: auto_reject
+    with: {reason: schema_incomplete}
+  - id: R006-target-missing               # update/delete of a memory the caller cannot see (missing, or
+    at_stage: 1                           # another project's for a run token -- deliberately indistinguishable)
+    match: {tags_any: [target_missing]}
+    action: auto_reject
+    with: {reason: target_missing}
+  - id: R008-oversized
+    at_stage: 1
+    match: {tags_any: [oversized_hard]}
+    action: auto_reject
+    with: {reason: G7_G18_oversized}
+  - id: R017-skill-malformed
+    at_stage: 1
+    match: {target: skill, op: [new, update], tags_any: [skill_id_invalid, skill_frontmatter_missing]}
+    action: auto_reject
+    with: {reason: skill_malformed}
+  - id: R018-skill-generator-junk         # the retired AutoSkillLearner's templates (G1)
+    at_stage: 1
+    match: {target: skill, op: [new, update], tags_any: [generator_fingerprint, template_placeholder]}
+    action: auto_reject
+    with: {reason: G1_template}
+  - id: R019-skill-rawlog-from-runs       # tool echoes / listings presented as a procedure (G2-G4)
+    at_stage: 1
+    match: {target: skill, op: [new, update], actor_kind: [boss_model, subagent, swarm, worker],
+            tags_any: [raw_log_procedure, no_command_steps, task_id_named, listing_output]}
+    action: auto_reject
+    with: {reason: G2_G3_G4_not_a_procedure}
+  - id: R019b-memory-worker-rawlog        # operator policy (2026-12-15): no raw logs or worker/pipeline run logs in memory
+    at_stage: 1
+    match:
+      target: memory
+      op: [new, update]
+      any:
+        - {tags_any: [worker_raw_log]}
+        - {actor_kind: [swarm, worker], tags_any: [task_bound, transient_suspect]}
+    action: auto_reject
+    with: {reason: G8_worker_raw_log}
+  - id: R022a-exact-duplicate              # same text as an approved memory: corroborate it, store nothing new
+    at_stage: 1
+    match: {op: [new], tags_any: [exact_dup]}
+    action: auto_reject
+    with: {reason: G10_duplicate, corroborate: true}
+  - id: R021-reproposal                    # same content rejected for its content in the last 30 days
+    at_stage: 1                            # (a copy of a still-open proposal is merged into it, not decided)
+    match: {tags_any: [reproposal_of_rejected]}
+    action: auto_reject
+    with: {reason: reproposal}
+
+  # ---------- stage 2: retrieval ----------
+  # Single user in a private tailnet (the operator, 2026-10-07): the boss session -- the operator typing, the main model or a
+  # subagent it delegated to -- is trusted alike (a hook's later label never changes what was written);
+  # swarm work waits for review.
+  - id: R022-duplicate
+    at_stage: 2
+    match: {op: [new], relation: [duplicate]}
+    action: auto_reject
+    with: {reason: G10_duplicate, corroborate: true}
+  - id: R035-contradiction                 # a stated value changed: the operator decides which one is right
+    at_stage: 2
+    match: {relation: [contradicts]}
+    action: queue_for_boss
+    with: {priority: high, prompt: "Contradicts {neighbor}. Which is right?"}
+  # Decisions record human input; model proposals need explicit human confirmation.
+  - id: R024-agent-decision-reject
+    at_stage: 2
+    match: {actor_kind: [subagent, swarm, worker, import], target: memory, op: [new], kind: [decision]}
+    action: auto_reject
+    with: {reason: nonhuman_decision}
+  - id: R028-boss-model-decision-review
+    at_stage: 2
+    match: {actor_kind: [boss_model], target: memory, op: [new], kind: [decision]}
+    action: queue_for_boss
+    with: {notify: inline, prompt: "kind=decision is only for human input/response (not coding work). Approve?"}
+  - id: R030-boss-memory-clean
+    at_stage: 2
+    match: {actor_kind: [boss_human, boss_ui, boss_model, subagent], target: memory, op: [new],
+            relation: [novel, related],
+            tags_none: [transient_suspect, task_bound, self_referential, platitude_suspect,
+                        injection_suspect, oversized_soft]}
+    action: auto_approve
+    with: {trust: active}
+  - id: R031-boss-memory-flagged           # boss text that looks transient/trivial: confirm, never silently drop
+    at_stage: 2
+    match: {actor_kind: [boss_human, boss_ui, boss_model, subagent], target: memory, op: [new]}
+    action: queue_for_boss
+    with: {notify: inline, prompt: "held: {tags}. Approve anyway?"}
+  - id: R034-boss-update-delete
+    at_stage: 2
+    match: {actor_kind: [boss_human, boss_ui, boss_model, subagent], target: memory, op: [update, delete],
+            tags_none: [injection_suspect, target_missing]}
+    action: auto_approve
+    with: {trust: keep}
+  - id: R093-sync-skill-clean             # the operator's own skill files: past stage 1 they are ready to publish
+    at_stage: 2
+    match: {actor_kind: [sync], target: skill, op: [new, update],
+            tags_none: [injection_suspect, oversized_soft, too_many_steps]}
+    action: auto_approve
+    with: {trust: active}
+  - id: R020-unattested
+    at_stage: 2
+    match: {actor_kind: [unattested]}
+    action: queue_for_boss
+    with: {notify: digest, priority: low}
+
+  # ---------- stage 3: evidence ----------
+  - id: R025-skill-needs-execution
+    at_stage: 3
+    match: {target: skill, op: [new, update], actor_kind: [boss_model, subagent, swarm, worker],
+            evidence.skill_executed: false}
+    action: require_evidence
+    with: {wait_minutes: 30, then: auto_reject, reason: G5_unexecuted_procedure}
+  - id: R032-boss-model-grounded
+    at_stage: 3
+    match: {actor_kind: [boss_model], target: memory, op: [new], relation: [novel],
+            evidence.verdict: [supported_by_user_msg],
+            tags_none: [transient_suspect, task_bound, self_referential, platitude_suspect, injection_suspect, pii]}
+    action: auto_approve
+    with: {trust: active}
+  - id: R033-boss-model-inferred-pref
+    at_stage: 3
+    match: {actor_kind: [boss_model], kind: [preference], evidence.verdict: {not: [supported_by_user_msg]}}
+    action: queue_for_boss
+    with: {notify: inline, prompt: "No message from you supports this preference. Save it?"}
+  - id: R060-run-actor-inferred-pref
+    at_stage: 3
+    match: {actor_kind: [subagent, swarm, worker, import], kind: [preference],
+            evidence.verdict: {not: [supported_by_user_msg]}}
+    action: auto_reject
+    with: {reason: G15_inferred_preference}
+  - id: R080-delete-unsupported
+    at_stage: 3
+    match: {op: [delete], actor_kind: [boss_model, subagent, swarm, worker, sync],
+            evidence.verdict: [unsupported, fabricated, practice_not_preference]}
+    action: auto_reject
+    with: {reason: unsupported_delete, digest: true}
+
+  # ---------- after S4 (scores) ----------
+  - id: R100-low-durability
+    match: {actor_kind: [boss_model, subagent, swarm, worker, sync, import], score.durability: {lte: 1}}
+    action: auto_reject
+    with: {reason: G8_transient, sample_for_audit: 0.1}
+  - id: R105-low-quality
+    match: {actor_kind: [subagent, swarm, worker, import],
+            any: [{score.actionability: {lte: 1}}, {score.reusability: {lte: 1}}, {score.q: {lt: 1.8}}]}
+    action: auto_reject
+    with: {reason: G9_G16_low_value, sample_for_audit: 0.1}
+  - id: R040-run-project-fact
+    match: {actor_kind: [boss_model, subagent, swarm, worker], target: memory, op: [new], kind: [fact],
+            effective_scope: [project], relation: [novel], evidence.verdict: [supported, supported_by_user_msg],
+            score.q: {gte: 3.0}, adversary.reject_confidence: {lt: 0.5},
+            tags_none: [transient_suspect, task_bound, from_failed_unit, pii]}
+    action: auto_approve
+    with: {trust: probation}
+  - id: R050-nonhuman-shared
+    match: {actor_kind: [boss_model, subagent, swarm, worker, sync, import, gate], effective_scope: [shared]}
+    action: queue_for_boss
+  - id: R061-run-actor-backed-pref
+    match: {actor_kind: [subagent, swarm, worker], kind: [preference]}
+    action: queue_for_boss
+    with: {recommend: from_judge}
+  - id: R070-update-own-probation
+    match: {op: [update], target: memory, actor_kind: [boss_model, subagent, swarm, worker],
+            target.trust: [probation], target.scope: [project],
+            target.author_kind: [boss_model, subagent, swarm, worker],
+            evidence.verdict: [supported], update.old_is_wrong: {gte: 3}, update.info_preserved: {gte: 3},
+            score.correctness: {gte: 3}, adversary.reject_confidence: {lt: 0.5}}
+    action: auto_approve
+    with: {trust: keep}
+  - id: R085-delete-probation-housekeeping
+    match: {op: [delete], target: memory, target.trust: [probation],
+            target.author_kind: [boss_model, subagent, swarm, worker, gate],
+            reason_code: [duplicate, superseded, expired_unused], evidence.verdict: [supported]}
+    action: auto_approve
+  - id: R090-skill-from-run
+    match: {target: skill, op: [new], actor_kind: [swarm, worker, subagent],
+            evidence.skill_executed: true, evidence.generalizable: true,
+            score.q: {gte: 3.3}, adversary.reject_confidence: {lt: 0.5}}
+    action: auto_approve
+    with: {trust: probation}
+  - id: R092-sync-skill
+    match: {target: skill, op: [new, update], actor_kind: [sync]}
+    action: queue_for_boss
+    with: {notify: digest, batch_by: root, recommend: from_judge}
+  - id: R095-skill-change-nonhuman
+    match: {target: skill, op: [update, delete], actor_kind: {not: [boss_human, boss_ui]}}
+    action: queue_for_boss
+    with: {recommend: from_judge}
+  - id: R110-import-lane
+    match: {actor_kind: [import]}
+    action: queue_for_boss
+    with: {batch_by: cluster, notify: digest}

@@ -1,0 +1,12 @@
+# Pinned, verified installed on local host 2026-09-16 (Python 3.11.16, arm64)
+mem0ai==0.1.118
+qdrant-client==1.15.1
+fastapi==0.118.0
+uvicorn==0.37.0
+pydantic==2.11.9
+httpx==0.28.1
+mlx==0.29.1
+mlx-embeddings==0.0.4
+transformers==4.56.2
+numpy==2.3.3
+huggingface-hub==0.35.1

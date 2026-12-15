@@ -1,0 +1,30 @@
+---
+description: 🗂️ Provision code-index watcher for this project
+allowed-tools: Bash(node:*)
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  🗂️ Provision and activate the SantaClaude Code Index LaunchAgent watcher for the current project.
+  Use when the user runs {{SLASH_EXAMPLES}} or asks to set up the SantaClaude code-index watcher.
+---
+
+# SantaClaude Code Index Provisioner (`{{SLASH_CMD}}`)
+
+Auto-provision and start the background Code Index sync watcher daemon (`launchd`) for the active Git repository.
+
+## Steps
+
+Run the `index` command in the workspace root {{LAUNCH_INSTRUCTION}}:
+
+```sh
+{{CLI_REF}} index
+```
+
+{{command}}
+!`{{CLI_REF}} index`
+
+{{shared}}
+Report the result above (one line).

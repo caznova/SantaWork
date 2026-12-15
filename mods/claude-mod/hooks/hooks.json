@@ -1,0 +1,107 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" session-start",
+            "async": false
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SANTA_HOOK_PPID=$PPID node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" prompt-submit lifecycle",
+            "async": false
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" tool-event pre",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" tool-event post",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" skill-sync",
+            "async": true
+          },
+          {
+            "type": "command",
+            "command": "SANTA_HOOK_V=2 SANTA_HOOK_EVENT=Stop . \"${CLAUDE_PLUGIN_ROOT}/hooks/hook-spool.sh\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SANTA_HOOK_V=2 SANTA_HOOK_EVENT=Notification . \"${CLAUDE_PLUGIN_ROOT}/hooks/hook-spool.sh\"",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" agent-end",
+            "timeout": 2
+          },
+          {
+            "type": "command",
+            "command": "SANTA_HOOK_V=2 SANTA_HOOK_EVENT=SessionEnd . \"${CLAUDE_PLUGIN_ROOT}/hooks/hook-spool.sh\""
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/index.js\" agent-end",
+            "timeout": 2
+          }
+        ]
+      }
+    ]
+  },
+  "modules": [
+    "./role-band.tsx"
+  ]
+}

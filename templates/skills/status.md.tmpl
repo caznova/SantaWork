@@ -1,0 +1,46 @@
+---
+description: 🎅 Mission Control status (in-chat)
+allowed-tools: Bash(node:*)
+argument-hint: '[--all]'
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  🎅 Show SantaClaude Mission Control status, enabled model pools, and active or recent swarm pipelines in chat.
+  Use when the user runs {{SLASH_EXAMPLES}} or asks for swarm pipeline progress.
+---
+
+# SantaClaude Status (`{{SLASH_CMD}}`)
+
+Check enabled model pools and active or recently completed (last 2 hours) SantaClaude swarm pipelines.
+
+## Steps
+
+Run `status` {{LAUNCH_INSTRUCTION}}:
+
+```sh
+{{CLI_REF}} status {{ARGUMENT_HINT}}
+```
+
+{{command}}
+!`{{CLI_REF}} status $ARGUMENTS`
+
+{{shared}}
+Summarize the SantaClaude status above for the user briefly: one line per pipeline → name, status
+(RUNNING / RUNNER GONE / COMPLETED / FAILED), then per task → model, status, duration; note any relay hand-offs.
+If nothing is listed, say there is no pipeline running or recently finished (the last 2 h).
+Finished snapshots are normally visible for 2 h. `status --all` shows all retained snapshots (default retention: 30 days, configurable); it cannot recover already-pruned files.
+For legacy snapshots without a chat owner, `status` or `wait` acknowledges printed terminal results in `<id>.reported`; SessionStart only reminds you.
+For owned snapshots, `status` never acknowledges, and a foreign `wait` prints details without settling the owner's claim.
+Only a successful owner notification (watcher, SessionStart or `wait`) acknowledges the result. While pending or already reported,
+SessionStart skips it and owner `wait` prints “already handled or pending” instead of the summary; use `status` for recent results or `status --all` for retained results older than 2 hours.
+SessionStart shows this repository's running pipelines first, then eligible terminal results newest first, with times, task counts
+and `wait <id>` commands. Its 10-line budget includes header and footer. Overflow points to `status --all`; omitted rows are not acknowledged.
+A timed-out pipeline is not acknowledged, but eligible terminal summaries printed alongside it still count.
+For inherited work owned by another or unknown session, do not expect a wake here; check `status` directly.
+For still-running work owned by this session: {{WAIT_STEP}}
+
+{{skill}}
+Optionally surface {{MISSION_CONTROL_HINT}} so the user can watch the pipelines in Mission Control.

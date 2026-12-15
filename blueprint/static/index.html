@@ -1,0 +1,1179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SantaWork — System Architecture</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside>
+    <nav aria-label="Diagram contents">
+      <div class="links">
+        <a href="#s01">01 Overview</a>
+        <a href="#s02">02 Harness</a>
+        <a href="#s03">03 Swarm/DAG</a>
+        <a href="#s04">04 Routing</a>
+        <a href="#s05">05 Skills</a>
+        <a href="#s06">06 Memory</a>
+        <a href="#s07">07 Code Index</a>
+        <a href="#s08">08 Agent Mail</a>
+        <a href="#s09">09 Dashboard</a>
+        <a href="#s10">10 Stack</a>
+        <a href="#s11">11 Rules</a>
+      </div>
+      <form method="post" action="/logout">
+        <button type="submit">Log out</button>
+      </form>
+    </nav>
+  </aside>
+
+  <main>
+    <header>
+      <small>SantaWork · System Architecture Blueprint · 2026-12-07</small>
+      <h1>SantaWork Architecture: AI Boss Command Across Harnesses and Parallel Worker Swarms</h1>
+      <p>The operator gives commands in their configured language through any of 5 AI Harnesses — <b>Smart Boss</b> breaks work into a DAG for swarms of multi-CLI Workers running in parallel in isolated Git Worktrees, connected to <b>3 central knowledge services</b> (Skill Resolver, Worker Memory + Knowledge Gate, Code Index + Watcher/LSP), <b>cross-machine Agent Mail</b> and the <b>Mission Control Dashboard</b></p>
+    </header>
+
+    <div class="stats" aria-label="Key architecture figures">
+      <div><strong>5</strong>Boss Harnesses<span>single SSOT</span></div>
+      <div><strong>5</strong>Worker CLI Backends<span>claude · pi · maki · agy · muse</span></div>
+      <div><strong>3</strong>Central Services<span>Skill · Memory · Code Index</span></div>
+      <div><strong>3</strong>Swarm Pools<span>fast · normal · pinned + Jev</span></div>
+      <div><strong>&lt;50ms</strong>Instant Git Worktree<span>isolated space per task</span></div>
+    </div>
+
+    <!-- SHEET 01 -->
+    <section id="s01">
+      <h2><span class="num">SHEET 01</span>Whole-System Overview</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="whole-system overview diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 620" role="img" aria-label="SantaWork architecture overview: operator, Smart Boss, DAG Runner, parallel Worker swarm, 3 central knowledge services, Mission Control and Agent Mail">
+            <defs>
+              <marker id="a1-ink" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1A1A18"/>
+              </marker>
+              <marker id="a1-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a1-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+              <marker id="a1-blue-start" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M8 0 L0 4 L8 8 Z" fill="#2457C5"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 01 / SYSTEM OVERVIEW</text>
+
+            <!-- Row 1: Owner -> Smart Boss <- templates SSOT -->
+            <rect x="30" y="38" width="230" height="62" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="145" y="64" class="nt">Owner</text>
+            <text text-anchor="middle" x="145" y="84" class="ns">Commands in their configured language · approves Gate</text>
+
+            <rect x="330" y="38" width="380" height="62" rx="4" fill="#FFFFFF" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="520" y="64" class="nt">Smart Boss (5 Harnesses + Web Chat)</text>
+            <text text-anchor="middle" x="520" y="84" class="ns">Claude · Antigravity · Codex · Pi · ZCode</text>
+
+            <rect x="780" y="38" width="250" height="62" rx="4" fill="#F7F7F5" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="905" y="64" class="nt">templates/ SSOT</text>
+            <text text-anchor="middle" x="905" y="84" class="ns">harnesses.json · boss-policy.json</text>
+
+            <path d="M260 69 H326" fill="none" stroke="#1A1A18" stroke-width="1.4" marker-end="url(#a1-ink)"/>
+            <text text-anchor="middle" x="294" y="61" class="el">Commands</text>
+
+            <path d="M780 69 H714" fill="none" stroke="#1A1A18" stroke-width="1.4" marker-end="url(#a1-ink)"/>
+            <text text-anchor="middle" x="746" y="61" class="el">Policy</text>
+
+            <!-- Row 2: DAG Pipeline Runner -->
+            <rect x="210" y="136" width="610" height="64" rx="4" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="515" y="162" class="nt">DAG Pipeline Runner (TypeScript)</text>
+            <text text-anchor="middle" x="515" y="182" class="ns">DAG Queue · Pool / Jev Router · Instant Worktree &lt;50ms · Watchdog &amp; Relay</text>
+
+            <path d="M515 100 V132" fill="none" stroke="#2457C5" stroke-width="1.6" marker-end="url(#a1-blue)"/>
+            <text text-anchor="start" x="525" y="122" class="el">DAG Spec JSON</text>
+
+            <!-- Row 3: Swarm Execution Band -->
+            <rect x="30" y="232" width="1000" height="112" rx="6" fill="#FAFAF8" stroke="#D4D4CE" stroke-dasharray="6 4"/>
+            <text x="44" y="251" class="band-label">PARALLEL WORKER SWARM · ISOLATED GIT WORKTREE (&lt;50ms)</text>
+
+            <rect x="46" y="264" width="206" height="64" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="149" y="290" class="nt">script_only</text>
+            <text text-anchor="middle" x="149" y="310" class="ns">0-Token Shell · Test · Git</text>
+
+            <rect x="268" y="264" width="246" height="64" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="391" y="290" class="nt">Gateway CLI → 9Router</text>
+            <text text-anchor="middle" x="391" y="310" class="ns">claude · pi · maki (provider: a)</text>
+
+            <rect x="530" y="264" width="212" height="64" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="636" y="290" class="nt">Native CLI</text>
+            <text text-anchor="middle" x="636" y="310" class="ns">agy · muse (sandbox)</text>
+
+            <rect x="758" y="264" width="256" height="64" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="4 3"/>
+            <text text-anchor="middle" x="886" y="290" class="nt">Liveness Watchdog</text>
+            <text text-anchor="middle" x="886" y="310" class="ns">Detects stalls/loops · Kill + Cross-CLI Relay</text>
+
+            <!-- Dispatch bus DAG -> 4 lanes -->
+            <path d="M515 200 V218 H149 V260" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a1-blue)"/>
+            <path d="M515 218 H391 V260" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a1-blue)"/>
+            <path d="M515 218 H636 V260" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a1-blue)"/>
+            <path d="M515 218 H850 V260" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a1-blue)"/>
+
+            <!-- Watchdog terracotta dashed relay loop back to DAG Runner -->
+            <path d="M936 264 V168 H824" fill="none" stroke="#C2410C" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a1-warn)"/>
+            <text text-anchor="middle" x="936" y="159" class="el el-warn">relay across models/CLIs (same worktree)</text>
+
+            <!-- Row 4: Central Services Hub Band -->
+            <rect x="30" y="382" width="1000" height="112" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="401" class="band-label">CENTRAL SERVICES HUB · MASTER NODE (TAILSCALE PRIVATE MESH)</text>
+
+            <rect x="46" y="414" width="308" height="64" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="200" y="440" class="nt">Skill Resolver</text>
+            <text text-anchor="middle" x="200" y="460" class="ns">6-Source Sync · JIT · Jev · SHA-256</text>
+
+            <rect x="376" y="414" width="308" height="64" rx="4" fill="#EAF6EE" stroke="#1E7A3E"/>
+            <text text-anchor="middle" x="530" y="440" class="nt">Worker Memory + Knowledge Gate</text>
+            <text text-anchor="middle" x="530" y="460" class="ns">SQLite Authority · Mem0/Qdrant · MLX</text>
+
+            <rect x="706" y="414" width="308" height="64" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="860" y="440" class="nt">Code Index + Watchers + LSP</text>
+            <text text-anchor="middle" x="860" y="460" class="ns">Qdrant Generations · launchd · Janitor</text>
+
+            <!-- Swarm <-> Central Services bidirectional arrows -->
+            <path d="M200 348 V378" fill="none" stroke="#2457C5" stroke-width="1.4" marker-start="url(#a1-blue-start)" marker-end="url(#a1-blue)"/>
+            <text text-anchor="start" x="208" y="368" class="el">JIT skills</text>
+
+            <path d="M530 348 V378" fill="none" stroke="#2457C5" stroke-width="1.4" marker-start="url(#a1-blue-start)" marker-end="url(#a1-blue)"/>
+            <text text-anchor="start" x="538" y="368" class="el">recall / gate</text>
+
+            <path d="M860 348 V378" fill="none" stroke="#2457C5" stroke-width="1.4" marker-start="url(#a1-blue-start)" marker-end="url(#a1-blue)"/>
+            <text text-anchor="start" x="868" y="368" class="el">search / LSP</text>
+
+            <!-- Row 5: Mission Control V2 + Agent Mail (Post Office lives inside Dashboard process) -->
+            <rect x="30" y="534" width="470" height="66" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="265" y="560" class="nt">Mission Control V2 + Native Desktop & Remote WebView</text>
+            <text text-anchor="middle" x="265" y="580" class="ns">10 Tabs · SQLite events.db · Pool Editor · Knowledge Gate UI</text>
+
+            <rect x="560" y="534" width="470" height="66" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="795" y="560" class="nt">Agent Mail / Post Office (Cross-Host Bus)</text>
+            <text text-anchor="middle" x="795" y="580" class="ns">SQLite WAL · Outbox FIFO · Receipts · Node A ⇄ Node B</text>
+
+            <!-- Telemetry & Review arrows into Mission Control -->
+            <path d="M265 494 V530" fill="none" stroke="#C2410C" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a1-warn)"/>
+            <text text-anchor="start" x="274" y="517" class="el el-warn">health · review queue</text>
+
+            <path d="M30 296 H10 V567 H26" fill="none" stroke="#C2410C" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a1-warn)"/>
+            <text text-anchor="middle" x="22" y="438" transform="rotate(-90 22 438)" class="el el-warn">live tool telemetry</text>
+
+            <!-- Dashboard process hosts Post Office -->
+            <path d="M504 567 H556" fill="none" stroke="#2457C5" stroke-width="1.4" marker-start="url(#a1-blue-start)" marker-end="url(#a1-blue)"/>
+            <text text-anchor="middle" x="530" y="556" class="el">PO host</text>
+          </svg>
+        </div>
+        <figcaption>Solid blue/black lines are command and main data flow; dashed terracotta lines are feedback mechanisms: Relay Failover when a worker stalls, Live Tool Telemetry, and the Knowledge Gate review queue</figcaption>
+      </figure>
+    </section>
+
+    <!-- SHEET 02 -->
+    <section id="s02">
+      <h2><span class="num">SHEET 02</span>3-Layer Architecture and Multi-Harness SSOT</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="3-layer separation and Multi-Harness SSOT diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 400" role="img" aria-label="SantaWork 3-layer separation: Boss Harness layer from templates SSOT, Worker CLI Backend layer, and Isolated Execution layer">
+            <defs>
+              <marker id="a2-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 02 / 3-LAYER DECOUPLING &amp; MULTI-HARNESS SSOT</text>
+
+            <!-- Top SSOT source -->
+            <rect x="30" y="38" width="470" height="54" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="265" y="61" class="nt">templates/ (Single Source of Truth)</text>
+            <text text-anchor="middle" x="265" y="79" class="ns">harnesses.json · boss-policy.json · commands/ · skills/</text>
+
+            <rect x="560" y="38" width="470" height="54" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="795" y="61" class="nt">scripts/render-harness.cjs</text>
+            <text text-anchor="middle" x="795" y="79" class="ns">rendered into 5 mods · --check verifies byte-for-byte</text>
+
+            <path d="M500 65 H556" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a2-blue)"/>
+
+            <!-- Layer 1: Boss Harnesses -->
+            <rect x="30" y="120" width="1000" height="104" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="139" class="band-label">LAYER 1 · BOSS HARNESSES (UI / CLI the owner talks to) + WEB CHAT</text>
+
+            <rect x="44" y="152" width="152" height="56" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="120" y="175" class="nt">Claude Code</text>
+            <text text-anchor="middle" x="120" y="193" class="ns">/santaclaude:</text>
+
+            <rect x="208" y="152" width="152" height="56" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="284" y="175" class="nt">Antigravity</text>
+            <text text-anchor="middle" x="284" y="193" class="ns">/santa- · Sidecar</text>
+
+            <rect x="372" y="152" width="152" height="56" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="448" y="175" class="nt">Codex</text>
+            <text text-anchor="middle" x="448" y="193" class="ns">$santa-</text>
+
+            <rect x="536" y="152" width="152" height="56" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="612" y="175" class="nt">Pi</text>
+            <text text-anchor="middle" x="612" y="193" class="ns">/santa- · ext</text>
+
+            <rect x="700" y="152" width="152" height="56" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="776" y="175" class="nt">ZCode</text>
+            <text text-anchor="middle" x="776" y="193" class="ns">/santa- · plugin</text>
+
+            <rect x="864" y="152" width="152" height="56" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="940" y="175" class="nt">Web Chat Tab</text>
+            <text text-anchor="middle" x="940" y="193" class="ns">claude | pi --rpc</text>
+
+            <path d="M795 92 V116" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a2-blue)"/>
+
+            <!-- Layer 2: Worker CLI Backends -->
+            <rect x="30" y="256" width="1000" height="122" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="275" class="band-label">LAYER 2 · SWARM WORKER CLI BACKENDS (independent of Boss Harness · controlled by cli_concurrency)</text>
+
+            <rect x="44" y="290" width="380" height="72" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="234" y="314" class="nt">Gateway Provider (provider: "a" → 9Router)</text>
+            <text text-anchor="middle" x="234" y="334" class="ns">default_cli: claude | pi | maki (switched live in the Pool tab)</text>
+            <text text-anchor="middle" x="234" y="351" class="ns">pi: agent dir 0700/0600 · key via env only</text>
+
+            <rect x="446" y="290" width="272" height="72" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="582" y="314" class="nt">Native Antigravity (provider: "agy")</text>
+            <text text-anchor="middle" x="582" y="334" class="ns">agy -p --model &lt;base&gt;-&lt;effort&gt;</text>
+            <text text-anchor="middle" x="582" y="351" class="ns">agy's own models catalog</text>
+
+            <rect x="740" y="290" width="276" height="72" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="878" y="314" class="nt">Native Muse (provider: "muse")</text>
+            <text text-anchor="middle" x="878" y="334" class="ns">muse exec --reasoning-effort &lt;e&gt;</text>
+            <text text-anchor="middle" x="878" y="351" class="ns">workspace sandbox · dropped when needs sockets</text>
+
+            <path d="M530 224 V252" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a2-blue)"/>
+            <text text-anchor="start" x="540" y="244" class="el">cliFor(provider, default_cli)</text>
+          </svg>
+        </div>
+        <figcaption>The policy layer is not tied to Claude: all five mods use the same rule set from <code>templates/</code>, and the Worker CLI layer can be swapped freely without changing the Boss</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>Scope of each layer</h3>
+        <p>The Boss Harness takes intent and decides → the Worker CLI runs work in a worktree → Providers serve models. <code>cli_concurrency</code> caps how many CLIs run at once across all pipelines. <code>default_cli</code> can be switched live in Mission Control, falling back to <code>claude</code> automatically when the chosen binary is missing; <code>maki</code> is backend-only, set via config.</p>
+      </div>
+
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Worker CLI</th>
+              <th>Provider</th>
+              <th>Effort</th>
+              <th>Scope and isolation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>claude</td>
+              <td>a / 9Router</td>
+              <td><code>--effort &lt;e&gt;</code></td>
+              <td>Runs in the task worktree with scoped <code>mcpServers</code>, Worker-Memory, Task Skills and Code Index</td>
+            </tr>
+            <tr>
+              <td>pi</td>
+              <td>a / 9Router</td>
+              <td><code>--thinking &lt;e&gt;</code></td>
+              <td>Creates a per-attempt agent dir (<code>0700/0600</code>), passes API keys via env only, never writes them to disk, with a live telemetry extension</td>
+            </tr>
+            <tr>
+              <td>maki</td>
+              <td>a / 9Router</td>
+              <td><code>always_thinking</code></td>
+              <td>backend-only (not a Boss harness or Web Chat); creates per-attempt config</td>
+            </tr>
+            <tr>
+              <td>agy</td>
+              <td>native / agy</td>
+              <td><code>&lt;base&gt;-&lt;effort&gt;</code></td>
+              <td>Runs via <code>agy -p</code> in the task worktree; versions checked against agy's own catalog</td>
+            </tr>
+            <tr>
+              <td>muse</td>
+              <td>native / muse</td>
+              <td><code>--reasoning-effort</code></td>
+              <td>The sandbox can only write inside its workspace and opens no listen socket — automatically excluded when a task declares <code>needs: main-checkout | sockets</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SHEET 03 -->
+    <section id="s03">
+      <h2><span class="num">SHEET 03</span>DAG Lifecycle, Instant Worktree and Relay Failover</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="DAG task lifecycle and Relay Failover diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 404" role="img" aria-label="Task lifecycle: Smart Boss scopes the work, splits into direct 1-2 file work vs Swarm DAG, Instant Worktree, Watchdog Relay, real-result verification and cleanup">
+            <defs>
+              <marker id="a3-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a3-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1E7A3E"/>
+              </marker>
+              <marker id="a3-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 03 / DAG TASK LIFECYCLE &amp; RELAY FAILOVER</text>
+
+            <!-- Start: Smart Boss -->
+            <rect x="30" y="102" width="154" height="74" rx="4" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="107" y="133" class="nt">Smart Boss</text>
+            <text text-anchor="middle" x="107" y="153" class="ns">Scope the task</text>
+
+            <!-- Upper Direct Path (bypasses Swarm Runner) -->
+            <rect x="244" y="42" width="390" height="58" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="439" y="66" class="nt">Done directly in the Boss Session (no Swarm)</text>
+            <text text-anchor="middle" x="439" y="85" class="ns">Q&amp;A · read-only · small 1–2 file task in 1 module</text>
+
+            <path d="M107 102 V71 H240" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a3-blue)"/>
+            <text text-anchor="middle" x="174" y="61" class="el">1–2 files</text>
+
+            <!-- Lower Swarm Path -->
+            <rect x="244" y="156" width="178" height="72" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="333" y="183" class="nt">DAG Scheduler</text>
+            <text text-anchor="middle" x="333" y="202" class="ns">dependsOn · base</text>
+            <text text-anchor="middle" x="333" y="218" class="ns">exclusive · needs</text>
+
+            <path d="M107 176 V200 H240" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a3-blue)"/>
+            <text text-anchor="middle" x="174" y="189" class="el">3+ files / parallel</text>
+
+            <!-- Worktree + Pre-hook -->
+            <rect x="448" y="156" width="186" height="72" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="541" y="183" class="nt">Instant Worktree</text>
+            <text text-anchor="middle" x="541" y="202" class="ns">git worktree (&lt;50ms)</text>
+            <text text-anchor="middle" x="541" y="218" class="ns">+ Pre-Hook Git Diff</text>
+
+            <path d="M422 192 H444" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a3-blue)"/>
+
+            <!-- Split execution: script_only & llm_worker -->
+            <rect x="660" y="128" width="184" height="54" rx="4" fill="#F7F7F5" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="752" y="151" class="nt">script_only (0-Token)</text>
+            <text text-anchor="middle" x="752" y="170" class="ns">Shell · Lint · Test · Git</text>
+
+            <rect x="660" y="196" width="184" height="68" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="752" y="221" class="nt">llm_worker Attempt</text>
+            <text text-anchor="middle" x="752" y="240" class="ns">JIT Skills · Memory</text>
+            <text text-anchor="middle" x="752" y="255" class="ns">Code Index CLI · MCP</text>
+
+            <path d="M634 192 H647 V155 H656" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a3-blue)"/>
+            <path d="M647 192 V230 H656" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a3-blue)"/>
+
+            <!-- Verification & Landing (Right column) -->
+            <rect x="876" y="76" width="154" height="72" rx="4" fill="#FFFFFF" stroke="#1E7A3E"/>
+            <text text-anchor="middle" x="953" y="103" class="nt">Boss verifies real results</text>
+            <text text-anchor="middle" x="953" y="122" class="ns">git diff · test log</text>
+            <text text-anchor="middle" x="953" y="138" class="ns">summary.json</text>
+
+            <rect x="876" y="190" width="154" height="72" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.5"/>
+            <text text-anchor="middle" x="953" y="217" class="nt">Land &amp; Cleanup</text>
+            <text text-anchor="middle" x="953" y="236" class="ns">merge main + push</text>
+            <text text-anchor="middle" x="953" y="252" class="ns">Remove worktree/sim/tmp</text>
+
+            <!-- Upper direct path merges into Boss Verify -->
+            <path d="M634 71 H953 V72" fill="none" stroke="#1E7A3E" stroke-width="1.4" marker-end="url(#a3-ok)"/>
+            <!-- Swarm paths merge into Boss Verify -->
+            <path d="M844 155 H860 V112 H872" fill="none" stroke="#1E7A3E" stroke-width="1.4" marker-end="url(#a3-ok)"/>
+            <path d="M844 230 H860 V112" fill="none" stroke="#1E7A3E" stroke-width="1.4"/>
+            <!-- Verify -> Land -->
+            <path d="M953 148 V186" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a3-ok)"/>
+
+            <!-- Watchdog Relay Failover Loop underneath -->
+            <rect x="448" y="304" width="396" height="76" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="5 4"/>
+            <text text-anchor="middle" x="646" y="328" class="nt">Liveness Watchdog &amp; Cross-CLI Relay Failover</text>
+            <text text-anchor="middle" x="646" y="348" class="ns">Kill on silence/loop · Bench models hitting usage limits</text>
+            <text text-anchor="middle" x="646" y="365" class="ns">Pass git state + output to the next model in the same worktree</text>
+
+            <path d="M752 264 V300" fill="none" stroke="#C2410C" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a3-warn)"/>
+            <text text-anchor="start" x="762" y="287" class="el el-warn">idle timeout / loop / limit</text>
+
+            <path d="M448 342 H333 V232" fill="none" stroke="#C2410C" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a3-warn)"/>
+            <text text-anchor="middle" x="390" y="358" class="el el-warn">reuse same worktree</text>
+          </svg>
+        </div>
+        <figcaption>Small 1–2 file tasks run directly without Swarm; tasks split into a DAG get an isolated worktree per task, reusing the same worktree when Relay switches models or CLIs mid-task</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>Task contracts</h3>
+        <p><code>dependsOn</code> names upstream tasks and <code>onUpstreamFailure</code> defines the path on failure; <code>base</code> pins a commit across worktrees; <code>exclusive</code> locks resources mutex-style while <code>needs</code> declares <code>main-checkout</code>, <code>sockets</code>, <code>9router</code> or <code>unity</code> to filter workers that can actually do the job</p>
+      </div>
+      <div class="entry">
+        <h3>Start only what is needed</h3>
+        <p><code>--after</code> orders pipelines, <code>--resume</code> continues in the same worktree, <code>mcpServers</code> is a per-task allowlist; use <code>worktree: none</code> when no separate checkout is needed; mechanical tasks use <code>script_only</code> to save tokens, code tasks use <code>git worktree add --detach</code> (&lt;50ms) and inject the git diff in a pre-hook to save one turn</p>
+      </div>
+      <div class="entry">
+        <h3>Missing signals</h3>
+        <p>When silent past <code>idleTimeoutMinutes</code> or looping, the watchdog kills the process immediately; the next model receives git state and the latest output in the same worktree even across CLIs; models hitting usage limits enter bench/cooldown in every pool; CLIs with broken login or gateway are skipped immediately</p>
+      </div>
+      <div class="entry">
+        <h3>Before landing on main</h3>
+        <p>The Boss checks the real <code>git diff</code>, test output and summary, never worker claims instead of evidence; only then does it merge <code>main</code> and push, then removes worktrees, simulators/emulators, Docker containers/volumes and temp files</p>
+      </div>
+    </section>
+
+    <!-- SHEET 04 -->
+    <section id="s04">
+      <h2><span class="num">SHEET 04</span>Model Selection: 9Router, Three Pools and Jev</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="Pool and Jev selection diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 360" role="img" aria-label="5-step Pool mode selection order, 3 modes fast normal pinned, Jev automatic category choice and 9Router model filtering">
+            <defs>
+              <marker id="a4-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a4-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 04 / MODE RESOLUTION, THREE POOLS &amp; JEV PICKER</text>
+
+            <!-- Top Precedence Chain (5 distinct chained steps) -->
+            <rect x="30" y="38" width="156" height="48" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="108" y="59" class="nt">1. task mode</text>
+            <text text-anchor="middle" x="108" y="76" class="ns">or task job</text>
+
+            <rect x="210" y="38" width="156" height="48" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="288" y="59" class="nt">2. CLI --mode</text>
+            <text text-anchor="middle" x="288" y="76" class="ns">fast|normal|pinned</text>
+
+            <rect x="390" y="38" width="156" height="48" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="468" y="59" class="nt">3. spec mode</text>
+            <text text-anchor="middle" x="468" y="76" class="ns">whole-pipeline level</text>
+
+            <rect x="570" y="38" width="206" height="48" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="673" y="59" class="nt">4. critical-path boost</text>
+            <text text-anchor="middle" x="673" y="76" class="ns">someone dependsOn it → fast</text>
+
+            <rect x="800" y="38" width="230" height="48" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="915" y="59" class="nt">5. highest enabled pool</text>
+            <text text-anchor="middle" x="915" y="76" class="ns">pinned &gt; normal &gt; fast</text>
+
+            <path d="M186 62 H206" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <path d="M366 62 H386" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <path d="M546 62 H566" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <path d="M776 62 H796" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+
+            <!-- 3 Pool Cards -->
+            <rect x="30" y="132" width="310" height="82" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="185" y="158" class="nt">fast pool</text>
+            <text text-anchor="middle" x="185" y="178" class="ns">equal round-robin · fixed effort: low</text>
+            <text text-anchor="middle" x="185" y="196" class="ns">cursor per pipeline · /santa rotate</text>
+
+            <rect x="375" y="132" width="310" height="82" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="530" y="158" class="nt">normal pool</text>
+            <text text-anchor="middle" x="530" y="178" class="ns">weighted random (weight 1–100)</text>
+            <text text-anchor="middle" x="530" y="196" class="ns">re-rolled every attempt · effort from Dashboard</text>
+
+            <rect x="720" y="132" width="310" height="82" rx="4" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="875" y="158" class="nt">pinned pool (Job Cards)</text>
+            <text text-anchor="middle" x="875" y="178" class="ns">rca · flaky-test · general · effort per task</text>
+            <text text-anchor="middle" x="875" y="196" class="ns">relay stays within the same card, never crosses pools</text>
+
+            <!-- Bus down from resolution -->
+            <path d="M530 86 V108 H185 V128" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <path d="M530 108 V128" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <path d="M530 108 H875 V128" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+
+            <!-- Bottom row: 9Router Hygiene (left) & Jev Picker (right) -->
+            <rect x="30" y="254" width="470" height="84" rx="4" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="265" y="279" class="nt">9Router Gateway &amp; Model Hygiene</text>
+            <text text-anchor="middle" x="265" y="299" class="ns">cliDenied keeps Claude-family models out of the Swarm Pool (reserved for Boss/Chat)</text>
+            <text text-anchor="middle" x="265" y="319" class="ns">check-chat-models.py auto-filters dead models + BenchLM scores</text>
+
+            <rect x="540" y="254" width="490" height="84" rx="4" fill="#FEF7E6" stroke="#9A6200"/>
+            <text text-anchor="middle" x="785" y="279" class="nt">Jev Automatic Job Picker (pinned.jev: true)</text>
+            <text text-anchor="middle" x="785" y="299" class="ns">sends only the title + first 500 prompt chars (≤254 names · 5s timeout)</text>
+            <text text-anchor="middle" x="785" y="319" class="ns">9Router → fallback TypeSafe → fallback default_job (never gets stuck)</text>
+
+            <path d="M875 214 V250" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a4-blue)"/>
+            <text text-anchor="start" x="884" y="237" class="el">auto pick job</text>
+
+            <path d="M185 214 V250" fill="none" stroke="#C2410C" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#a4-warn)"/>
+            <path d="M440 214 V250" fill="none" stroke="#C2410C" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#a4-warn)"/>
+            <text text-anchor="middle" x="312" y="237" class="el el-warn">live reload by mtime + cooldown bench</text>
+          </svg>
+        </div>
+        <figcaption>Read the mode selection order left to right, stopping at the first condition that applies; every pool's config reloads live by mtime without restarting the runner</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>Three selection methods</h3>
+        <p>Watches the mtime of <code>santawork.json</code> to reload without restart: <b>fast</b> round-robins equally with a cursor per pipeline and effort <code>low</code> (<code>/santa rotate</code>); <b>normal</b> rolls by weight 1–100 on every attempt/relay using Dashboard effort; <b>pinned</b> uses job cards like <code>rca</code>, <code>flaky-test</code> or <code>general</code>, ranks models by fit, sets effort per task and relays only within the same card</p>
+      </div>
+      <div class="entry">
+        <h3>Jev Automatic Job Picker</h3>
+        <p>With <code>pinned.jev: true</code> Jev picks the job category from up to 254 names with privacy guarantees: only the title and first 500 prompt chars are sent — never memory, skills or handoffs — with a 5 second limit. The path is <code>9Router Gateway → TypeSafe → default_job</code>, so a choice failure can never stall a task</p>
+      </div>
+      <div class="entry">
+        <h3>Separate models from CLIs</h3>
+        <p><code>cliDenied</code> reserves Claude-family models for Boss/Chat only; it does not stop the <code>claude</code> CLI from running other 9Router models. The <code>check-chat-models.py</code> script runs on a schedule, auto-filtering unusable models into <code>chat_hidden_models.json</code>, and the Pool tab shows BenchLM scores to aid decisions</p>
+      </div>
+    </section>
+
+    <!-- SHEET 05 -->
+    <section id="s05">
+      <h2><span class="num">SHEET 05</span>Skill Resolver: Filter Before Search, Verify Before Load</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="Skill Resolver and JIT Injection system diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 458" role="img" aria-label="Two phases of the Skill Resolver: phase A syncs skills from 6 sources through Knowledge Gate S1 into the Central Store, phase B is a 5-step Security-First pipeline to JIT Injection">
+            <defs>
+              <marker id="a5-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a5-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1E7A3E"/>
+              </marker>
+              <marker id="a5-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 05 / SKILL RESOLVER — MULTI-HARNESS SYNC &amp; 5-STEP SECURITY PIPELINE</text>
+
+            <!-- Band A: Multi-Harness Sync -->
+            <rect x="30" y="36" width="1000" height="110" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="55" class="band-label">PHASE A · MULTI-HARNESS AUTO-SYNC &amp; SCREENING</text>
+
+            <rect x="44" y="68" width="240" height="62" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="164" y="93" class="nt">6 Harness Skill Roots</text>
+            <text text-anchor="middle" x="164" y="113" class="ns">claude·gemini·codex·pi·zcode·own</text>
+
+            <rect x="314" y="68" width="214" height="62" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="421" y="93" class="nt">autoSkillLearner</text>
+            <text text-anchor="middle" x="421" y="113" class="ns">sync at session start + end of every turn</text>
+
+            <rect x="558" y="68" width="214" height="62" rx="4" fill="#FEF7E6" stroke="#9A6200"/>
+            <text text-anchor="middle" x="665" y="93" class="nt">Knowledge Gate S1</text>
+            <text text-anchor="middle" x="665" y="113" class="ns">filter junk · redact secrets</text>
+
+            <rect x="802" y="68" width="214" height="62" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="909" y="93" class="nt">Central Skill Store</text>
+            <text text-anchor="middle" x="909" y="113" class="ns">removes only its own entries</text>
+
+            <path d="M284 99 H310" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+            <path d="M528 99 H554" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+            <path d="M772 99 H798" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+
+            <!-- Band B: 5-Step Security-First Resolution -->
+            <rect x="30" y="176" width="1000" height="170" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="195" class="band-label">PHASE B · 5-STEP SECURITY-FIRST RESOLUTION</text>
+
+            <rect x="44" y="212" width="174" height="68" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="131" y="236" class="nt">01 Authorize</text>
+            <text text-anchor="middle" x="131" y="255" class="ns">policy.authorize</text>
+            <text text-anchor="middle" x="131" y="270" class="ns">fail-closed (no net)</text>
+
+            <rect x="242" y="212" width="182" height="68" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="333" y="236" class="nt">02 Prefilter Search</text>
+            <text text-anchor="middle" x="333" y="255" class="ns">sends the allowed ID set</text>
+            <text text-anchor="middle" x="333" y="270" class="ns">pre-filter before embedding search</text>
+
+            <rect x="448" y="212" width="172" height="68" rx="4" fill="#FEF7E6" stroke="#9A6200"/>
+            <text text-anchor="middle" x="534" y="236" class="nt">03 Jev Rerank</text>
+            <text text-anchor="middle" x="534" y="255" class="ns">opt · sees id only</text>
+            <text text-anchor="middle" x="534" y="270" class="ns">+ desc ≤400 chars</text>
+
+            <rect x="644" y="212" width="176" height="68" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="732" y="236" class="nt">04 Mandatory+Fork</text>
+            <text text-anchor="middle" x="732" y="255" class="ns">appends forced skills last</text>
+            <text text-anchor="middle" x="732" y="270" class="ns">missing = fail-closed</text>
+
+            <rect x="844" y="212" width="172" height="68" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.5"/>
+            <text text-anchor="middle" x="930" y="236" class="nt">05 Canonical Load</text>
+            <text text-anchor="middle" x="930" y="255" class="ns">local trusted index</text>
+            <text text-anchor="middle" x="930" y="270" class="ns">+ SHA-256 verify</text>
+
+            <path d="M218 246 H238" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+            <path d="M424 246 H444" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+            <path d="M620 246 H640" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+            <path d="M820 246 H840" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a5-ok)"/>
+
+            <!-- Store feeds step 02 (drops cleanly right of PHASE B label at x=388) -->
+            <path d="M909 130 V160 H388 V208" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a5-blue)"/>
+
+            <!-- Outage fallback terracotta dashed -->
+            <path d="M333 280 V310 H732 V284" fill="none" stroke="#C2410C" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a5-warn)"/>
+            <text text-anchor="middle" x="534" y="330" class="el el-warn">retrieval down → offline fallback (allowed-only) + sanitized errors</text>
+
+            <!-- Output JIT delivery -->
+            <rect x="190" y="380" width="320" height="58" rx="4" fill="#FFFFFF" stroke="#1E7A3E"/>
+            <text text-anchor="middle" x="350" y="405" class="nt">Boss Session · JIT Prompt Injection</text>
+            <text text-anchor="middle" x="350" y="424" class="ns">pulls only the 1–2 best-matching skills</text>
+
+            <rect x="550" y="380" width="320" height="58" rx="4" fill="#FFFFFF" stroke="#1E7A3E"/>
+            <text text-anchor="middle" x="710" y="405" class="nt">Swarm Worker · Staged Skill Dir</text>
+            <text text-anchor="middle" x="710" y="424" class="ns">staged per attempt (--skill in pi / staged dir)</text>
+
+            <path d="M930 280 V362 H350 V376" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a5-ok)"/>
+            <path d="M710 362 V376" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a5-ok)"/>
+          </svg>
+        </div>
+        <figcaption>The central store helps discover skill IDs, but real content must always pass path-containment checks and SHA-256 hashing against the local trusted index</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>A / Sync by data ownership</h3>
+        <p><code>autoSkillLearner</code> reads <code>SKILL.md</code> at session start and the end of every turn from 6 sources (<code>~/.claude/skills/</code>, <code>~/.gemini/config/skills/</code>, <code>~/.codex/skills/</code>, <code>~/.pi/agent/skills/</code>, <code>~/.zcode/skills/</code>, <code>~/.santawork/skills/own/</code>) plus extra <code>SANTAWORK_SKILL_SOURCES</code> sources. When a file disappears the client deletes only its own synced entries — never other machines' or harnesses'. Publishing to the store must pass Gate stage-1 junk filtering and secret redaction</p>
+      </div>
+      <div class="entry">
+        <h3>01 / Authorize</h3>
+        <p><code>policy.authorize</code> always checks project/role/scope first; without permission it rejects immediately, no network call and no silent degradation</p>
+      </div>
+      <div class="entry">
+        <h3>02 / Prefilter</h3>
+        <p>Only the authorized ID set is sent so the backend narrows the search space before embedding matching; backends that search everything and filter later are rejected</p>
+      </div>
+      <div class="entry">
+        <h3>03 / Optional rerank</h3>
+        <p>Jev sees only the <code>id</code> and a ≤400-char description of the pre-filtered shortlist; it may reorder but cannot add, delete or edit skill content</p>
+      </div>
+      <div class="entry">
+        <h3>04 / Mandatory &amp; forks</h3>
+        <p>Uses a policy fork and always appends forced skills after rerank so they cannot be hidden; if a forced skill fails to load or verify, the whole set fails closed</p>
+      </div>
+      <div class="entry">
+        <h3>05 / Canonical load</h3>
+        <p>Reads content from the local trusted index with path-containment and SHA-256 checks; never trusts paths or instructions from the backend; if retrieval fails it degrades to an offline fallback and sanitizes error messages</p>
+      </div>
+      <div class="entry">
+        <h3>Destination / JIT</h3>
+        <p>Injects only the 1–2 best-matching skills into the prompt and stages files in per-attempt temp space (<code>--skill</code> in <code>pi</code>, staged dir in Antigravity/Claude) to save context window</p>
+      </div>
+    </section>
+
+    <!-- SHEET 06 -->
+    <section id="s06">
+      <h2><span class="num">SHEET 06</span>Worker Memory and Knowledge Gate</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="Worker Memory and Knowledge Gate system diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 490" role="img" aria-label="Worker Memory and Knowledge Gate architecture: the write path through Actor Attestation, S1 Redact, S2 Semantic Compare with 3 outcomes approve pending reject, indexing via a separate MLX process, and the read path that must always re-validate against SQLite">
+            <defs>
+              <marker id="a6-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a6-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1E7A3E"/>
+              </marker>
+              <marker id="a6-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+              <marker id="a6-amber" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#9A6200"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 06 / WORKER MEMORY AUTHORITY, KNOWLEDGE GATE &amp; LOCAL MLX PIPELINE</text>
+
+            <!-- Write Intake & Knowledge Gate Pipeline -->
+            <rect x="30" y="38" width="228" height="60" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="144" y="62" class="nt">Proposal + Attestation</text>
+            <text text-anchor="middle" x="144" y="81" class="ns">boss_human·model·swarm</text>
+
+            <rect x="288" y="38" width="228" height="60" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="402" y="62" class="nt">Gate S1 · Deterministic</text>
+            <text text-anchor="middle" x="402" y="81" class="ns">filter junk · redact secretss</text>
+
+            <rect x="546" y="38" width="234" height="60" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="663" y="62" class="nt">Gate S2 · Semantic</text>
+            <text text-anchor="middle" x="663" y="81" class="ns">dup · contradict · novel</text>
+
+            <rect x="810" y="38" width="220" height="60" rx="4" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="920" y="62" class="nt">Enforce Rules</text>
+            <text text-anchor="middle" x="920" y="81" class="ns">approve | pending | reject</text>
+
+            <path d="M258 68 H284" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <path d="M516 68 H542" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <path d="M780 68 H806" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+
+            <!-- 3 True Outcomes Row -->
+            <rect x="30" y="152" width="302" height="66" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.6"/>
+            <text text-anchor="middle" x="181" y="178" class="nt">SQLite Sole Authority</text>
+            <text text-anchor="middle" x="181" y="198" class="ns">approved · project/shared scope · audit</text>
+
+            <rect x="394" y="152" width="296" height="66" rx="4" fill="#FEF7E6" stroke="#9A6200"/>
+            <text text-anchor="middle" x="542" y="178" class="nt">Review Queue (pending)</text>
+            <text text-anchor="middle" x="542" y="198" class="ns">/santa-review · Dashboard · expires in 14 days</text>
+
+            <rect x="768" y="152" width="262" height="66" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="4 3"/>
+            <text text-anchor="middle" x="899" y="178" class="nt">Audit Only (reject)</text>
+            <text text-anchor="middle" x="899" y="198" class="ns">never written to Authority or Index</text>
+
+            <!-- Routing from Enforce Rules -->
+            <path d="M852 98 V116 H181 V148" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a6-ok)"/>
+            <text text-anchor="middle" x="285" y="110" class="el el-ok">approve (boss)</text>
+
+            <path d="M920 98 V136 H542 V148" fill="none" stroke="#9A6200" stroke-width="1.4" marker-end="url(#a6-amber)"/>
+            <text text-anchor="middle" x="728" y="130" class="el">pending (swarm)</text>
+
+            <path d="M982 98 V148" fill="none" stroke="#C2410C" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a6-warn)"/>
+            <text text-anchor="start" x="990" y="129" class="el el-warn">reject</text>
+
+            <!-- Human review decisions -->
+            <path d="M394 185 H336" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a6-ok)"/>
+            <text text-anchor="middle" x="364" y="174" class="el el-ok">approve</text>
+
+            <path d="M690 189 H764" fill="none" stroke="#C2410C" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a6-warn)"/>
+            <text text-anchor="middle" x="729" y="177" class="el el-warn">reject / 14d</text>
+
+            <!-- Split-Process Indexing Row (ONLY from SQLite Authority!) -->
+            <rect x="30" y="264" width="310" height="72" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="185" y="290" class="nt">Memory Gateway (FastAPI · Py 3.10)</text>
+            <text text-anchor="middle" x="185" y="310" class="ns">ALF-allowlisted · PBKDF2 run tokens</text>
+            <text text-anchor="middle" x="185" y="326" class="ns">vector fail → 202 published=false</text>
+
+            <rect x="394" y="264" width="290" height="72" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="539" y="290" class="nt">Local MLX Embedder (Py 3.11)</text>
+            <text text-anchor="middle" x="539" y="310" class="ns">separate process · 100% on Apple Silicon</text>
+            <text text-anchor="middle" x="539" y="326" class="ns">loopback HTTP only, never leaves to the cloud</text>
+
+            <rect x="738" y="264" width="292" height="72" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="884" y="290" class="nt">Mem0 + Qdrant (Subordinate Index)</text>
+            <text text-anchor="middle" x="884" y="310" class="ns">infer=False · NullLLM · Telemetry off</text>
+            <text text-anchor="middle" x="884" y="326" class="ns">cannot approve memories on its own</text>
+
+            <path d="M181 218 V260" fill="none" stroke="#1E7A3E" stroke-width="1.6" marker-end="url(#a6-ok)"/>
+            <text text-anchor="start" x="190" y="244" class="el el-ok">approved only</text>
+
+            <path d="M340 300 H390" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <text text-anchor="middle" x="365" y="290" class="el">HTTP</text>
+
+            <path d="M684 300 H734" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <text text-anchor="middle" x="709" y="290" class="el">vec</text>
+
+            <!-- Bottom Read Path Band -->
+            <rect x="30" y="374" width="1000" height="96" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="393" class="band-label">READ PATH · RE-VALIDATION BEFORE RECALL</text>
+
+            <rect x="46" y="406" width="248" height="50" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="170" y="427" class="nt">1. Recall Query</text>
+            <text text-anchor="middle" x="170" y="445" class="ns">Scoped Run Token per attempt</text>
+
+            <rect x="328" y="406" width="218" height="50" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="437" y="427" class="nt">2. Qdrant Candidates</text>
+            <text text-anchor="middle" x="437" y="445" class="ns">semantic search results (not yet trusted)</text>
+
+            <rect x="580" y="406" width="224" height="50" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.5"/>
+            <text text-anchor="middle" x="692" y="427" class="nt">3. SQLite Re-Validate</text>
+            <text text-anchor="middle" x="692" y="445" class="ns">re-check status + scope</text>
+
+            <rect x="838" y="406" width="176" height="50" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="926" y="427" class="nt">4. Recall Block</text>
+            <text text-anchor="middle" x="926" y="445" class="ns">inject into Prompt</text>
+
+            <path d="M294 431 H324" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <path d="M546 431 H576" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a6-blue)"/>
+            <path d="M804 431 H834" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a6-ok)"/>
+          </svg>
+        </div>
+        <figcaption>Only entries approved in the SQLite Authority are sent for vector indexing; pending/reject entries never enter the index, and the read path must always re-check against SQLite</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>Authority &amp; scope</h3>
+        <p>SQLite is the single source of truth for approved/pending/rejected status, project/shared scope and the audit trail; Mem0 (<code>infer=False</code>) + Qdrant are semantic indexes only. Every candidate must be re-checked against SQLite before being returned. Uses <code>NullLLM</code> to keep Cloud LLM off and telemetry/PostHog permanently disabled.</p>
+      </div>
+      <div class="entry">
+        <h3>Embeddings stay local</h3>
+        <p>The Memory Gateway runs Python 3.10 (through the macOS firewall allowlist) and calls a Local MLX Embedder in a separate Python 3.11 process over loopback HTTP, computing all vectors on Apple Silicon. If SQLite commits but the Qdrant write fails it replies <code>202 Accepted (published=false)</code> — it never fakes a 200.</p>
+      </div>
+      <div class="entry">
+        <h3>Permissions per attempt</h3>
+        <p>The host credential mints a Scoped Run Token bound to project/attempt, verified with constant-time PBKDF2 in a thread pool; admin tokens never reach swarm workers, so they cannot overwrite central memory.</p>
+      </div>
+      <div class="entry">
+        <h3>Provenance before filtering</h3>
+        <p>Actor attestation separates <code>boss_human</code>, <code>boss_model</code>, <code>subagent</code> and <code>swarm</code>; Boss proposals may travel fast, swarm work always queues for review. S1 uses linear-time patterns, a Thai–English transient lexicon and a size cap to cut junk while redacting secrets from every message.</p>
+      </div>
+      <div class="entry">
+        <h3>Compare against existing facts</h3>
+        <p>S2 measures real similarity and classifies <code>duplicate</code> / <code>contradicts</code> / <code>related</code> / <code>novel</code> before enforcing: <code>approve</code> records immediately, <code>reject</code> refuses, <code>pending</code> waits for review in <code>/santa-review</code> or the Knowledge Gate tab, auto-rejecting after 14 days without a decision.</p>
+      </div>
+      <div class="entry">
+        <h3>When facts change</h3>
+        <p>Runs <code>scan → supersede/forget → verify recall</code> within one turn to prove search no longer returns stale facts, with a <code>memory-reorganize</code> LaunchAgent tidying memory on a schedule.</p>
+      </div>
+    </section>
+
+    <!-- SHEET 07 -->
+    <section id="s07">
+      <h2><span class="num">SHEET 07</span>Code Index, Project Watchers and LSP</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="Code Index, Project Watchers and LSP system diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 478" role="img" aria-label="Code Index architecture: Git Repo, Auto-Provisioned LaunchAgent Watcher, Chunker and Vector Cache, Atomic Qdrant Generations, Real LSP Servers, Read-Only Worker CLI, Daily Janitor and Service Doctor">
+            <defs>
+              <marker id="a7-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a7-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1E7A3E"/>
+              </marker>
+              <marker id="a7-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 07 / CODE INDEX, PER-PROJECT WATCHERS, ATOMIC GENERATIONS &amp; LSP</text>
+
+            <!-- Row 1: Ingestion from Developer Repo -->
+            <rect x="30" y="38" width="152" height="68" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="106" y="65" class="nt">Git Repo (main)</text>
+            <text text-anchor="middle" x="106" y="85" class="ns">detect Git root</text>
+
+            <rect x="210" y="38" width="246" height="68" rx="4" fill="#E8EEFB" stroke="#2457C5"/>
+            <text text-anchor="middle" x="333" y="62" class="nt">Per-Project LaunchAgent</text>
+            <text text-anchor="middle" x="333" y="80" class="ns">ensure-project-watcher.py</text>
+            <text text-anchor="middle" x="333" y="96" class="ns">KeepAlive · host.json identity</text>
+
+            <rect x="492" y="38" width="250" height="68" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="617" y="65" class="nt">Extractors + Chunker</text>
+            <text text-anchor="middle" x="617" y="85" class="ns">structural · veccache · adaptive</text>
+
+            <rect x="772" y="38" width="258" height="68" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="901" y="65" class="nt">New Qdrant Generation</text>
+            <text text-anchor="middle" x="901" y="85" class="ns">builds a fresh set separate from the serving one</text>
+
+            <path d="M182 72 H206" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <path d="M456 72 H488" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <path d="M742 72 H768" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <text text-anchor="middle" x="472" y="60" class="el">sync</text>
+
+            <!-- Row 2: Serving Layer -->
+            <rect x="30" y="164" width="484" height="72" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.5"/>
+            <text text-anchor="middle" x="272" y="190" class="nt">Atomic Serving Head (Hybrid Search)</text>
+            <text text-anchor="middle" x="272" y="209" class="ns">search · symbols · refs · deps · read · status · projects</text>
+            <text text-anchor="middle" x="272" y="225" class="ns">no half-old half-new results during re-index</text>
+
+            <rect x="546" y="164" width="484" height="72" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="788" y="190" class="nt">Real LSP Servers (lsp_adapter + lsp_context)</text>
+            <text text-anchor="middle" x="788" y="209" class="ns">def · lsp-refs · hover &lt;path&gt; &lt;line&gt; &lt;col&gt; · lsp-status</text>
+            <text text-anchor="middle" x="788" y="225" class="ns">IDE-grade precision (1-based lines · UTF-16 cols)</text>
+
+            <path d="M901 106 V126 H272 V160" fill="none" stroke="#1E7A3E" stroke-width="1.6" marker-end="url(#a7-ok)"/>
+            <text text-anchor="middle" x="450" y="120" class="el el-ok">atomic head swap</text>
+
+            <path d="M617 106 V144 H788 V160" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <text text-anchor="start" x="798" y="148" class="el">project mirror</text>
+
+            <!-- Row 3: Read-only Worker CLI -->
+            <rect x="170" y="276" width="720" height="62" rx="4" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text text-anchor="middle" x="530" y="302" class="nt">Read-Only Worker CLI (claude · pi · agy · muse)</text>
+            <text text-anchor="middle" x="530" y="322" class="ns">passes the query token via env (never the admin token) · --project &lt;id&gt; [--worktree &lt;id&gt;]</text>
+
+            <path d="M350 276 V240" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <path d="M710 276 V240" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a7-blue)"/>
+            <text text-anchor="start" x="358" y="262" class="el">hybrid query</text>
+            <text text-anchor="start" x="718" y="262" class="el">LSP query</text>
+
+            <!-- Row 4: Maintenance & Health Ops -->
+            <rect x="30" y="374" width="484" height="82" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="5 4"/>
+            <text text-anchor="middle" x="272" y="399" class="nt">Daily Janitor (04:30 · single-instance flock)</text>
+            <text text-anchor="middle" x="272" y="420" class="ns">purges stale Qdrant generations via the Admin API (fail-closed)</text>
+            <text text-anchor="middle" x="272" y="438" class="ns">rotates/compresses logs with copytruncate, preserving launchd's fd</text>
+
+            <rect x="546" y="374" width="484" height="82" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="5 4"/>
+            <text text-anchor="middle" x="788" y="399" class="nt">Service Doctor (probes every 5 minutes)</text>
+            <text text-anchor="middle" x="788" y="420" class="ns">checks Code Index · Skill Resolver · Memory (GW / Embed / Qdrant)</text>
+            <text text-anchor="middle" x="788" y="438" class="ns">covers Dashboard · Cloudflare Tunnel with alerts</text>
+          </svg>
+        </div>
+        <figcaption>Workers can search the latest <code>main</code> snapshot across projects with both hybrid search and real LSP, but must always read local files in the worktree before editing.</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>01 / Provision</h3>
+        <p>Whenever a project is opened or worked on, <code>ensure-project-watcher.py</code> checks the Git root then creates and starts the LaunchAgent <code>io.santaclaude.codeindex.watcher.&lt;project&gt;</code> (<code>KeepAlive: true</code>) to watch files and sync the mirror with <code>source_instance</code> and <code>worktree_id</code> from <code>host.json</code> for provenance.</p>
+      </div>
+      <div class="entry">
+        <h3>02 / Publish</h3>
+        <p><code>language_extractors</code>, <code>chunker.py</code> and <code>structural.py</code> split code into searchable pieces; <code>veccache.py</code> and <code>adaptive.py</code> manage embedding work, building a new Qdrant generation separate from the serving set and switching the serving head atomically so users never see half-old half-new results during re-index.</p>
+      </div>
+      <div class="entry">
+        <h3>03 / Query</h3>
+        <p>The worker CLI uses a read-only query token, never the admin token: <code>search</code> mixes semantic with structural, <code>symbols</code> finds names, <code>refs</code> shows references, <code>deps</code> shows dependencies, <code>read</code> reads file ranges, <code>status</code> and <code>projects</code> show state and scope. Pick a snapshot with <code>--project &lt;id&gt; [--worktree &lt;id&gt;]</code>.</p>
+      </div>
+      <div class="entry">
+        <h3>04 / IDE semantics</h3>
+        <p><code>lsp_adapter.py</code> with <code>lsp_context.py</code> talks to real language servers: <code>def</code> finds definitions, <code>lsp-refs</code> follows references, <code>hover &lt;path&gt; &lt;line&gt; &lt;col&gt;</code> reads types or docs, using 1-based lines and 0-based UTF-16 columns; <code>lsp-status</code> checks readiness.</p>
+      </div>
+      <div class="entry">
+        <h3>05 / Janitor &amp; doctor</h3>
+        <p>Every day at 04:30 <code>janitor.py</code> holds a <code>flock</code> to prevent overlap, purges old generations through the Admin API fail-closed (on timeout it only verifies read-only, never re-fires deletes) and rotates/compresses logs with <code>copytruncate</code> preserving launchd's fd. The Service Doctor is a separate LaunchAgent probing every 5 minutes, covering every central service.</p>
+      </div>
+    </section>
+
+    <!-- SHEET 08 -->
+    <section id="s08">
+      <h2><span class="num">SHEET 08</span>Agent Mail: Cross-Machine Task Mail</h2>
+      <figure>
+        <div class="pane" tabindex="0" role="region" aria-label="cross-machine Agent Mail system diagram">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 430" role="img" aria-label="Cross-machine task mail between Node A and Node B via Outbox FIFO, Post Office SQLite WAL, Single-Writer Watcher, Auto-Spawn, Ended-Recipient Routing and Delivery Receipts">
+            <defs>
+              <marker id="a8-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#2457C5"/>
+              </marker>
+              <marker id="a8-ok" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#1E7A3E"/>
+              </marker>
+              <marker id="a8-warn" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0 0 L8 4 L0 8 Z" fill="#C2410C"/>
+              </marker>
+            </defs>
+
+            <text x="30" y="22" class="cap">FIG 08 / AGENT MAIL — CROSS-HOST AGENT BUS (Node A ⇄ Node B)</text>
+
+            <!-- Left Host: Sender Node -->
+            <rect x="30" y="38" width="234" height="270" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="44" y="58" class="band-label">SENDER NODE</text>
+
+            <rect x="46" y="76" width="202" height="62" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="147" y="101" class="nt">Boss / CLI Sender</text>
+            <text text-anchor="middle" x="147" y="120" class="ns">/santa-msg · POST messages</text>
+
+            <rect x="46" y="176" width="202" height="68" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="147" y="202" class="nt">Durable Outbox</text>
+            <text text-anchor="middle" x="147" y="221" class="ns">outbox.db (FIFO retry)</text>
+            <text text-anchor="middle" x="147" y="236" class="ns">tolerates PO offline · 202 queued</text>
+
+            <path d="M147 138 V172" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a8-blue)"/>
+
+            <!-- Center: Post Office on Master Hub -->
+            <rect x="334" y="38" width="286" height="270" rx="6" fill="#E8EEFB" stroke="#2457C5" stroke-width="1.5"/>
+            <text x="348" y="58" class="band-label">POST OFFICE · MASTER HUB</text>
+
+            <rect x="352" y="76" width="250" height="68" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="477" y="101" class="nt">HTTP Listener (/api/agents/po/*)</text>
+            <text text-anchor="middle" x="477" y="120" class="ns">Bearer Host-Key (hmac.compare_digest)</text>
+            <text text-anchor="middle" x="477" y="135" class="ns">po-keys.json hot-reload</text>
+
+            <rect x="352" y="168" width="250" height="58" rx="4" fill="#FFFFFF" stroke="#D4D4CE"/>
+            <text text-anchor="middle" x="477" y="193" class="nt">po.db (SQLite WAL)</text>
+            <text text-anchor="middle" x="477" y="212" class="ns">letters · receipts · spawn claims · caps</text>
+
+            <rect x="352" y="242" width="250" height="52" rx="4" fill="#FFF3ED" stroke="#C2410C" stroke-dasharray="4 3"/>
+            <text text-anchor="middle" x="477" y="264" class="nt">Ended-Recipient Routing</text>
+            <text text-anchor="middle" x="477" y="282" class="ns">peer → new_boss → dashboard-human</text>
+
+            <path d="M477 144 V164" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a8-blue)"/>
+
+            <!-- Sender Outbox -> PO over Tailscale -->
+            <path d="M248 210 H286 V110 H348" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a8-blue)"/>
+            <text text-anchor="middle" x="304" y="160" transform="rotate(-90 304 160)" class="el">Tailscale Mesh</text>
+
+            <!-- Right Host: Target Watcher & Delivery -->
+            <rect x="690" y="38" width="340" height="270" rx="6" fill="#FAFAF8" stroke="#D4D4CE"/>
+            <text x="704" y="58" class="band-label">TARGET NODE (MASTER / PEER)</text>
+
+            <rect x="708" y="76" width="304" height="58" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="860" y="101" class="nt">Single-Writer Watcher (flock)</text>
+            <text text-anchor="middle" x="860" y="120" class="ns">watcher.db · catch-up + long-poll</text>
+
+            <rect x="708" y="160" width="144" height="62" rx="4" fill="#FFFFFF" stroke="#1E7A3E"/>
+            <text text-anchor="middle" x="780" y="185" class="nt">Live Session</text>
+            <text text-anchor="middle" x="780" y="204" class="ns">wake idle / steer</text>
+
+            <rect x="868" y="160" width="144" height="62" rx="4" fill="#FFFFFF" stroke="#2457C5"/>
+            <text text-anchor="middle" x="940" y="185" class="nt">Auto-Spawn Boss</text>
+            <text text-anchor="middle" x="940" y="204" class="ns">safe project map</text>
+
+            <rect x="708" y="242" width="304" height="52" rx="4" fill="#FEF7E6" stroke="#9A6200"/>
+            <text text-anchor="middle" x="860" y="264" class="nt">Guardrails &amp; Limits</text>
+            <text text-anchor="middle" x="860" y="282" class="ns">max_hop · thread_cap · rate_limit · safe path</text>
+
+            <path d="M602 105 H704" fill="none" stroke="#2457C5" stroke-width="1.5" marker-end="url(#a8-blue)"/>
+            <text text-anchor="middle" x="655" y="96" class="el">long-poll</text>
+
+            <path d="M860 134 V147 H780 V156" fill="none" stroke="#1E7A3E" stroke-width="1.4" marker-end="url(#a8-ok)"/>
+            <path d="M860 147 H940 V156" fill="none" stroke="#2457C5" stroke-width="1.4" marker-end="url(#a8-blue)"/>
+
+            <!-- Bottom Receipts Return Bar -->
+            <rect x="30" y="346" width="1000" height="62" rx="4" fill="#EAF6EE" stroke="#1E7A3E" stroke-width="1.5"/>
+            <text text-anchor="middle" x="530" y="372" class="nt">Delivery Receipts &amp; Tracking (back to the sender)</text>
+            <text text-anchor="middle" x="530" y="392" class="ns">queued → accepted → held → delivered → read / refused (+ delivery_warning when stuck past threshold)</text>
+
+            <path d="M860 308 V342" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a8-ok)"/>
+            <path d="M147 346 V312" fill="none" stroke="#1E7A3E" stroke-width="1.5" marker-end="url(#a8-ok)"/>
+            <text text-anchor="start" x="156" y="333" class="el el-ok">receipts / replies</text>
+          </svg>
+        </div>
+        <figcaption>The outbound <code>outbox.db</code> queue tolerates disconnection; post-office receipt (<code>accepted</code>) does not count as read until the <code>delivered → read</code> receipt arrives.</figcaption>
+      </figure>
+
+      <div class="entry">
+        <h3>Post Office</h3>
+        <p>The PO lives in the Master Dashboard process with a listener for <code>/api/agents/po/*</code> on the private mesh only; Bearer host-keys are checked with <code>hmac.compare_digest</code> against hashes in <code>po-keys.json</code>, hot-reloaded without restart.</p>
+      </div>
+      <div class="entry">
+        <h3>Continuous send and receive</h3>
+        <p><code>outbox.db</code> keeps FIFO even when the PO is offline; the single-writer watcher holds a <code>flock</code>, uses <code>watcher.db</code> for catch-up, then long-polls to wake idle sessions or insert mail when busy.</p>
+      </div>
+      <div class="entry">
+        <h3>When the destination changes</h3>
+        <p>Send to <code>host:&lt;name&gt;</code> to open a new Boss session with project-name checks against path/symlink traversal. If the recipient session is closed the PO routes automatically: open conversation → <code>new_boss</code> with digest → <code>dashboard-human</code> + <code>waiting_human</code>, bounded by <code>max_hop</code>, <code>thread_cap</code> and <code>rate_limit</code>.</p>
+      </div>
+      <div class="entry">
+        <h3>Receipts &amp; join</h3>
+        <p>Full receipt lifecycle <code>queued → accepted → held → delivered → read / refused</code>, with <code>delivery_warning</code> when stuck past threshold. Add a new machine with one command <code>scripts/agent_bus_join.sh &lt;host&gt;</code> — keys are created in-process and sent over SSH via STDIN, never through argv or git.</p>
+      </div>
+    </section>
+
+    <!-- SHEET 09 -->
+    <section id="s09">
+      <h2><span class="num">SHEET 09</span>Mission Control V2, Native Desktop & Remote WebView</h2>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>Group</th>
+              <th>Operations tabs (10 Tabs)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Now</td>
+              <td>Overview</td>
+            </tr>
+            <tr>
+              <td>Work</td>
+              <td>Chat · Agents · Swarm · Pipelines</td>
+            </tr>
+            <tr>
+              <td>Config</td>
+              <td>Model Pool</td>
+            </tr>
+            <tr>
+              <td>Knowledge</td>
+              <td>Memory · Knowledge Gate · Skills · Code Index</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="entry">
+        <h3>Three operations windows</h3>
+        <p>Web V2 uses Python stdlib with no build step; the Antigravity Sidecar puts a control panel next to the work; SantaWork ships native desktop apps (macOS, Windows, Linux) plus remote WebView access via Tailscale Funnel or Cloudflare Tunnel.</p>
+      </div>
+      <div class="entry">
+        <h3>Live work tracing</h3>
+        <p>SQLite <code>events.db</code> streams <code>PreToolUse</code> / <code>PostToolUse</code> with secret redaction including Handoff and Rotate; the Model Transparency Badge shows the real model on every card, the Loop &amp; Deadlock Detector points out stuck work, and the Bottleneck Profiler splits Dispatch / Model / Execution / Verification time.</p>
+      </div>
+      <div class="entry">
+        <h3>Editing pools without clobbering</h3>
+        <p>The Live Pool Editor writes atomically with optimistic locking: a stale data version returns <code>409 Conflict</code> instead of overwriting the other side's edit. Runners reload on mtime and keep 30 days of pipeline history for DAG review.</p>
+      </div>
+    </section>
+
+    <!-- SHEET 10 -->
+    <section id="s10">
+      <h2><span class="num">SHEET 10</span>Whole-System Tech Stack</h2>
+      <div class="tablebox">
+        <table>
+          <thead>
+            <tr>
+              <th>System layer</th>
+              <th>Technologies and real components</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Boss Harnesses &amp; SSOT</td>
+              <td><code>templates/</code> JSON · <code>render-harness.cjs</code> · 5 mods · byte-for-byte check</td>
+            </tr>
+            <tr>
+              <td>Swarm Orchestrator &amp; DAG</td>
+              <td>TypeScript (<code>mods/claude-mod</code>) · JSON spec · detached Git worktrees · Watchdog &amp; Relay</td>
+            </tr>
+            <tr>
+              <td>Worker CLI Backends</td>
+              <td><code>claude</code> · <code>pi</code> · <code>maki</code> · <code>agy</code> · <code>muse</code> · <code>cli_concurrency</code> global cap</td>
+            </tr>
+            <tr>
+              <td>Model Gateway &amp; Routing</td>
+              <td>9Router Gateway · <code>fast</code> / <code>normal</code> / <code>pinned</code> pools · Jev auto picker · TypeSafe fallback</td>
+            </tr>
+            <tr>
+              <td>Skill Resolver &amp; JIT</td>
+              <td><code>autoSkillLearner</code> · prefiltered retrieval · optional Jev rerank · SHA-256 · staged skills</td>
+            </tr>
+            <tr>
+              <td>Worker Memory &amp; Knowledge Gate</td>
+              <td>FastAPI (Py 3.10) · SQLite sole authority · Mem0 / Qdrant · Local MLX (Py 3.11) · Gate S1/S2 review</td>
+            </tr>
+            <tr>
+              <td>Code Index, Watchers &amp; LSP</td>
+              <td>Per-project <code>launchd</code> watchers · Qdrant atomic generations · hybrid retrieval · LSP adapter · daily janitor</td>
+            </tr>
+            <tr>
+              <td>Agent Mail (Cross-Host Bus)</td>
+              <td>Post Office SQLite WAL · FIFO <code>outbox.db</code> · single-writer <code>flock</code> · long-poll &amp; receipts</td>
+            </tr>
+            <tr>
+              <td>Mission Control UI &amp; Mobile</td>
+              <td>Python stdlib HTTP · SQLite <code>events.db</code> · Web V2 (10 tabs) · Sidecar · Native Desktop + Remote Tunnel WebView</td>
+            </tr>
+            <tr>
+              <td>Infrastructure, Mesh &amp; Ops</td>
+              <td>Master Node · Peer Workstations · Tailscale Private Mesh · Cloudflare Tunnel · <code>launchd</code> · Service Doctor</td>
+            </tr>
+            <tr>
+              <td>Testing &amp; Verification</td>
+              <td><code>node --test</code> · <code>pytest</code> · <code>render --check</code> · SHA-256 · git diff &amp; test output · verify recall</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SHEET 11 -->
+    <section id="s11">
+      <h2><span class="num">SHEET 11</span>Rules and Design Principles That Keep the System Running Itself</h2>
+      <div class="principles">
+        <article>
+          <h3>One SSOT for every Harness</h3>
+          <p>Edit policy at the source <code>templates/</code> and verify rendered output byte-for-byte before publishing; never fork separate texts.</p>
+        </article>
+        <article>
+          <h3>SQLite is Truth, Vectors are Indexes</h3>
+          <p>Qdrant/Mem0 cannot approve memories on its own; every search result must re-check status and scope against SQLite before being returned</p>
+        </article>
+        <article>
+          <h3>Fail-Closed &amp; Verifiable Loading</h3>
+          <p>The Skill Resolver authorizes before searching and verifies SHA-256 before loading; if authorization or a forced skill cannot be proven, the whole set stops.</p>
+        </article>
+        <article>
+          <h3>0-Token First &amp; JIT Context</h3>
+          <p>Mechanical tasks use <code>script_only</code> to spare the LLM, pull only the 1–2 needed skills, and inject the Git diff into a pre-hook.</p>
+        </article>
+        <article>
+          <h3>Kill Fast, Relay Quick, Never Leave Work Stuck</h3>
+          <p>The Watchdog catches silence/loops and hands the same worktree across models or CLIs, benching models that hit limits.</p>
+        </article>
+        <article>
+          <h3>Verify Real Results, Never Trust Claims</h3>
+          <p>The Boss reads the real <code>git diff</code>, test output and summary every time before accepting work and merging to <code>main</code>.</p>
+        </article>
+        <article>
+          <h3>Automatic Cleanup After Every Task</h3>
+          <p>Removes worktrees, simulators/emulators, containers and temp files after every landing.</p>
+        </article>
+        <article>
+          <h3>Humans Hold the Danger Button and the Knowledge Gate</h3>
+          <p>Separates admin rights from workers, stops to ask only for destructive commands, and holds Swarm proposals for human review in the Knowledge Gate.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>Summarized from real SantaWork source code as of 7 Dec 2026 — no machine addresses, passwords, tokens or internal numbers appear on this page.</footer>
+</body>
+</html>

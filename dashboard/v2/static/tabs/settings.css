@@ -1,0 +1,19 @@
+.st-wrap { display: grid; gap: var(--s4, 16px); }
+.st-card { padding: var(--s4, 16px); display: grid; gap: var(--s3, 12px); }
+.st-row { display: flex; flex-wrap: wrap; gap: var(--s3, 12px); align-items: center; }
+.st-label { display: grid; gap: 6px; }
+.st-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.st-input { padding: 6px 8px; border: 1px solid var(--line, #333); border-radius: 6px; background: var(--bg-surface, transparent); color: inherit; font: inherit; }
+.st-num { width: 88px; }
+.st-card textarea.st-input { width: 100%; box-sizing: border-box; display: block; }
+.st-table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 13px; }
+.st-table td, .st-table th { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line, #333); }
+.st-table td:first-child { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.st-err, .st-error { color: var(--danger, #e66); }
+.st-ready { color: var(--ok, #6c6); }
+.st-out { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.st-out:empty { display: none; }
+.st-hidden { display: none; }
+.st-wide { min-width: 280px; }
+.st-url { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

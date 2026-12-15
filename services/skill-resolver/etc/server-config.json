@@ -1,0 +1,24 @@
+{
+  "host": "127.0.0.1",
+  "port": 19753,
+  "db_path": "./var/central_store.db",
+  "registry_path": "./etc/client-registry.json",
+  "embedding_url": "http://127.0.0.1:11435",
+  "embedding_model": "qwen3-embedding:0.6b",
+  "embedding_dim": 1024,
+  "jev_choice": {
+    "enabled": true,
+    "timeout_s": 1.5,
+    "top_k": 10,
+    "keychain_service": "typesafe"
+  },
+  "embedding_digest": "ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d",
+  "embedding_timeout": 20.0,
+  "embedding_identity_recheck_seconds": 300,
+  "tls_cert": null,
+  "tls_key": null,
+  "ca_cert": null,
+  "verify_client": false,
+  "max_body_bytes": 125829120,
+  "embedding_num_gpu": 0
+}

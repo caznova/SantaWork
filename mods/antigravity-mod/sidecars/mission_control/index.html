@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="frame-src http://127.0.0.1:* http://localhost:*; child-src http://127.0.0.1:* http://localhost:*">
+  <title>SantaClaude Mission Control</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <!-- Boss / Swarm Status Band (replaces mods/claude-mod/hooks/role-band.tsx) -->
+    <header class="role-band" data-testid="santa-role-band">
+      <div class="role-top-row">
+        <div class="boss-line">
+          <span class="boss-crown">👑 Boss</span>
+          <span id="boss-meta" class="boss-meta"> · connecting…</span>
+        </div>
+        <div class="band-actions">
+          <button id="btn-wake" type="button" class="btn btn-accent hidden" title="Start dashboard/server.py on :19898">Wake :19898</button>
+          <button id="btn-reload" type="button" class="btn" title="Refresh status & dashboard frame">↻</button>
+          <button id="btn-open-browser" type="button" class="btn" title="Open http://127.0.0.1:19898 in external browser">:19898 ↗</button>
+        </div>
+      </div>
+
+      <div id="swarm-line" class="swarm-line hidden" data-testid="santa-swarm-line"></div>
+
+      <nav class="view-tabs" role="tablist" aria-label="Mission Control views">
+        <button id="tab-dashboard" type="button" role="tab" aria-selected="true" class="tab active" data-view="dashboard">
+          Dashboard (:19898)
+        </button>
+        <button id="tab-compact" type="button" role="tab" aria-selected="false" class="tab" data-view="compact">
+          Swarm &amp; Pools
+          <span id="worker-badge" class="badge hidden">0</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- View 1: Live Mission Control Dashboard iframe -->
+    <main id="view-dashboard" class="view-pane active">
+      <div id="offline-card" class="offline-card hidden">
+        <div class="offline-icon">🎅</div>
+        <h2 class="offline-title">Mission Control Dashboard Offline</h2>
+        <p class="offline-desc">
+          <code>http://127.0.0.1:19898</code> is not currently reachable. Start the local SantaClaude dashboard server to inspect live traces, Kanban swarm cards, and model pools.
+        </p>
+        <div class="offline-buttons">
+          <button id="btn-wake-card" type="button" class="btn btn-accent">Wake Dashboard (:19898)</button>
+          <button id="btn-open-card" type="button" class="btn">Open in Browser ↗</button>
+        </div>
+      </div>
+      <iframe
+        id="dashboard-frame"
+        class="dashboard-frame"
+        title="SantaClaude Mission Control (:19898)"
+        referrerpolicy="no-referrer"
+      ></iframe>
+    </main>
+
+    <!-- View 2: Compact Auxiliary-Pane Cards for Swarm Workers, Hierarchy, and Pools -->
+    <section id="view-compact" class="view-pane compact-pane hidden">
+      <div class="card">
+        <div class="card-header">
+          <span>🐝 Active Swarm Workers</span>
+          <span id="git-badge" class="mono-pill"></span>
+        </div>
+        <div id="workers-list" class="card-body empty-hint">No active swarm tasks.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>🎯 Model Pools</span>
+        </div>
+        <div id="pools-list" class="card-body empty-hint">Waiting for dashboard telemetry…</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span>👑 Project Boss Hierarchy</span>
+        </div>
+        <div id="projects-list" class="card-body empty-hint">No registered sessions yet.</div>
+      </div>
+    </section>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

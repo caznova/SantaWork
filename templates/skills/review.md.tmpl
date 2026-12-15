@@ -1,0 +1,38 @@
+---
+description: 📬 Review what the Knowledge Gate held for you (approve / reject)
+argument-hint: '[approve|reject <kp_id> [reason]]'
+allowed-tools: Bash(node:*)
+---
+
+{{skill}}
+---
+name: {{SKILL_NAME}}
+description: >-
+  📬 Inspect, approve, or reject held memory and skill proposals in the SantaClaude Knowledge Gate queue.
+  Use when the user runs {{SLASH_EXAMPLES}} or asks to review the SantaClaude Knowledge Gate.
+---
+
+# SantaClaude Knowledge Gate Review (`{{SLASH_CMD}}`)
+
+List pending proposals held by the Knowledge Gate, or approve/reject a specific proposal (`kp_<16 hex chars>`) when instructed by the user.
+
+## Arguments
+
+`{{ARGUMENT_HINT}}`
+
+## Steps
+
+Run `review` {{LAUNCH_INSTRUCTION}}:
+
+```sh
+{{CLI_REF}} review {{ARGUMENT_HINT}}
+```
+
+{{command}}
+!`{{CLI_REF}} review $ARGUMENTS`
+
+{{shared}}
+Show the result above to the user. If it is the queue listing, summarise each memory in one short line (what it says, why it was held), and each skill by ID, new/update, companion count, held path, and reason; suggest which to approve or reject. Do not approve or reject anything yourself.
+
+{{skill}}
+Only execute `approve` or `reject` on explicit user confirmation, then report the outcome concisely.

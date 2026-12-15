@@ -1,0 +1,1 @@
+"""Worker Memory Gateway."""

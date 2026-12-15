@@ -1,0 +1,13 @@
+/* Mesh & Master tab */
+.t-mesh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: var(--s4); margin-bottom: var(--s4); }
+.t-mesh-card .t-mesh-body { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3) var(--s4) var(--s4); }
+.t-mesh-kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s3) var(--s4); }
+.t-mesh-kv > div { display: flex; flex-direction: column; gap: var(--s1, 4px); font-size: 13px; word-break: break-all; }
+.t-mesh-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s3); }
+.t-mesh-field { display: flex; flex-direction: column; gap: 6px; }
+.t-mesh-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-surface); color: inherit; font: inherit; font-size: 13px; }
+.t-mesh-input:focus { outline: 2px solid var(--s2); outline-offset: 1px; }
+.t-mesh-actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.t-mesh-actions .btn:disabled { opacity: .5; cursor: not-allowed; }
+.t-mesh-out { display: flex; flex-direction: column; gap: var(--s2); }
+.t-mesh-pre { margin: 0; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--bg-surface); font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: all; }

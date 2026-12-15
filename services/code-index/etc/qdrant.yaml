@@ -1,0 +1,14 @@
+log_level: INFO
+storage:
+  storage_path: ./var/code-index/storage/data
+  snapshots_path: ./var/code-index/storage/snapshots
+  temp_path: ./var/code-index/storage/temp
+  on_disk_payload: true
+service:
+  host: 127.0.0.1
+  http_port: 6333
+  grpc_port: 6334
+  enable_cors: false
+  max_request_size_mb: 64
+  api_key: CHANGE_ME_QDRANT_API_KEY
+telemetry_disabled: true

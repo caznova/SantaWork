@@ -1,0 +1,104 @@
+name: Build Desktop Apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "dashboard/**"
+      - ".github/workflows/build-desktop.yml"
+  pull_request:
+    paths:
+      - "apps/**"
+      - ".github/workflows/build-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS SantaWork.app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build SantaWork.app
+        run: bash apps/macos/build-app.sh
+      - name: Self-test
+        run: apps/macos/dist/SantaWork.app/Contents/MacOS/SantaWork --self-test
+      - name: Python shell self-test
+        run: python3 apps/desktop/santawork_desktop.py --self-test
+      - name: Zip app
+        run: ditto -c -k --keepParent apps/macos/dist/SantaWork.app SantaWork-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SantaWork-macos
+          path: SantaWork-macos.zip
+
+  windows:
+    name: Windows .msi / .exe (Tauri v2)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Desktop shell self-test
+        run: python apps/desktop/santawork_desktop.py --self-test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri
+      - name: Icons
+        run: |
+          python -m pip install pillow
+          python apps/tauri/make-icons.py
+      - name: Build Tauri bundles
+        working-directory: apps/tauri
+        run: npx --yes @tauri-apps/cli@^2 build --bundles msi,nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SantaWork-windows
+          path: |
+            apps/tauri/target/release/bundle/msi/*.msi
+            apps/tauri/target/release/bundle/nsis/*.exe
+
+  linux:
+    name: Linux .AppImage / .deb (Tauri v2)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf build-essential libxdo-dev libssl-dev file desktop-file-utils
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Desktop shell self-test
+        run: python3 apps/desktop/santawork_desktop.py --self-test
+      - name: Validate XDG desktop entry
+        run: desktop-file-validate apps/desktop/io.santawork.app.desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/tauri
+      - name: Icons
+        run: |
+          python3 -m pip install pillow
+          python3 apps/tauri/make-icons.py
+      - name: Build Tauri bundles
+        working-directory: apps/tauri
+        run: npx --yes @tauri-apps/cli@^2 build --bundles appimage,deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SantaWork-linux
+          path: |
+            apps/tauri/target/release/bundle/appimage/*.AppImage
+            apps/tauri/target/release/bundle/deb/*.deb

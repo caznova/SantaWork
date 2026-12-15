@@ -1,0 +1,13 @@
+.t-providers { display: grid; justify-items: start; gap: 1rem; max-width: 52rem; }
+.t-provider-list, .t-provider-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.t-provider-form { width: 100%; }
+.t-provider-fields, .t-provider-section { display: grid; gap: .75rem; min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; }
+.t-provider-fields legend { font-weight: 600; padding-inline: .35rem; }
+.t-provider-fields label { display: grid; gap: .25rem; }
+.t-provider-fields label.t-provider-check { display: flex; align-items: center; gap: .5rem; }
+.t-provider-fields input:not([type=checkbox]), .t-provider-fields select { width: 100%; padding: .45rem .55rem; font: inherit; }
+.t-provider-section > a { justify-self: start; }
+.t-provider-mappings { display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.t-provider-models { display: grid; list-style: none; margin: 0; padding: 0; }
+.t-provider-models li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+.t-provider-models code { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
