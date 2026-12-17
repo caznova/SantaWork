@@ -113,6 +113,7 @@ class BuiltinMemory:
                 self._con.execute("ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
             self._con.commit()
         self._secret = self._load_secret(central)
+        self._synced_sig: tuple[str, int] | None = None
         from .memory_reorganizer import MemoryReorganizer
         self.reorganizer = MemoryReorganizer(self)
 
@@ -137,7 +138,33 @@ class BuiltinMemory:
                 "session_id": session_id, "status": status, "superseded_by": superseded_by,
                 "created_at": created_at, "updated_at": updated_at}
 
+    def _ensure_vectors_current(self) -> None:
+        sig_fn = getattr(self.embedder, "signature", None)
+        cur_sig = self.vectors.collection_signature("memories")
+        if cur_sig is None:
+            return
+        self.embedder.ensure_loaded()
+        target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+        if self._synced_sig == target_sig and cur_sig == target_sig:
+            return
+        with self._db_lock:
+            if cur_sig != target_sig:
+                rows = [self._mem_row(r) for r in self._con.execute(
+                    "SELECT * FROM memories WHERE status='approved'").fetchall()]
+                self.vectors.clear_collection("memories")
+                if rows:
+                    vecs = self.embedder.embed([m["text"] for m in rows], kind="passage")
+                    items = [
+                        (m["id"], vec, {k: m[k] for k in ("text", "kind", "scope", "project",
+                                                          "status", "created_at")})
+                        for m, vec in zip(rows, vecs)
+                    ]
+                    self.vectors.upsert_many("memories", items)
+            self.vectors.set_collection_signature("memories", *target_sig)
+            self._synced_sig = target_sig
+
     def _publish(self, mem_id: str) -> None:
+        self._ensure_vectors_current()
         with self._db_lock:
             row = self._con.execute("SELECT * FROM memories WHERE id=?", (mem_id,)).fetchone()
         if not row:
@@ -147,6 +174,11 @@ class BuiltinMemory:
         self.vectors.upsert("memories", mem_id, vec,
                             {k: mem[k] for k in ("text", "kind", "scope", "project",
                                                  "status", "created_at")})
+        sig_fn = getattr(self.embedder, "signature", None)
+        target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+        if self._synced_sig != target_sig:
+            self.vectors.set_collection_signature("memories", *target_sig)
+            self._synced_sig = target_sig
 
     def _archive(self, mem_id: str, superseded_by: str) -> bool:
         with self._db_lock, self._con:
@@ -215,6 +247,7 @@ class BuiltinMemory:
             for m in rows:
                 m["lex"] = lex(m)
             try:
+                self._ensure_vectors_current()
                 hits = self.vectors.search(
                     "memories", self.embedder.embed([query], kind="query")[0],
                     limit=max(limit * 4, 20),

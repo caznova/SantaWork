@@ -4,7 +4,7 @@
 
 ## SantaWork v2 Built-in CPU Runtime & Status — read this first
 
-In **SantaWork v2** (`http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`, config `config/santawork.json` seeded from `config/santawork-default.json`, runtime data `~/.santawork/` via `SANTAWORK_HOME`), Knowledge Gate and all Central Services run **100% built-in on CPU inside the SantaWork server** (`dashboard/central/`, SQLite databases under `~/.santawork/central/*.db`, ONNX `CPUExecutionProvider` with `Xenova/multilingual-e5-small`) — with **zero external service processes, zero system daemon plists, zero external router dependency, and zero Telegram notifications**:
+In **SantaWork v2** (`http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`, config `config/santawork.json` seeded from `config/santawork-default.json`, runtime data `~/.santawork/` via `SANTAWORK_HOME`), Knowledge Gate and all Central Services run **100% built-in on CPU inside the SantaWork server** (`dashboard/central/`, SQLite databases under `~/.santawork/central/*.db`, ONNX `CPUExecutionProvider` with `onnx-community/embeddinggemma-300m-ONNX`) — with **zero external service processes, zero system daemon plists, zero external router dependency, and zero Telegram notifications**:
 
 - **Guard against junk, not local attackers:** SantaWork runs in a trusted single-owner / private-network environment. Heavy presence-signing ceremonies (`santa-presence` / Touch ID), challenge nonces, and separate out-of-process LLM judge daemons are omitted; deterministic screening (S1), CPU vector retrieval/dedup (S2), ruleset evaluation, run tokens per swarm attempt, and the operator review queue keep low-signal noise out cleanly.
 - **Trust model:** declared actors (`attestation=declared`) distinguish Boss sessions (`boss_human` / `boss_model` / `subagent`) from headless swarm workers (`SANTA_SWARM=1`), whose proposals enter the review queue.
@@ -22,7 +22,7 @@ In **SantaWork v2** (`http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`, config `c
 | Built-in CPU Central Services | `dashboard/central/` (`builtin_memory.py`, `builtin_skills.py`, `builtin_codeindex.py`, `codeindex_watcher.py`, `memory_reorganizer.py`, `cpu_embedder.py`, `router.py`) → `~/.santawork/central/*.db` |
 | Phase A (no swarm auto-learn) | Swarm has no auto-learn or `boss-review`; ranker fails closed; `learn_skill` validated; Central Skills starts clean (`0` skills, `0` injected stats) |
 | S1 deterministic checks | `app/gate/checks.py` / `builtin_memory.py` (linear-time patterns, secret redaction on every stored string) |
-| S2 retrieval | `app/gate/retrieval.py` / `cpu_embedder.py` (duplicate / contradicts / related / novel via ONNX CPU `multilingual-e5-small`) |
+| S2 retrieval | `app/gate/retrieval.py` / `cpu_embedder.py` (duplicate / contradicts / related / novel via ONNX CPU `embeddinggemma-300m-ONNX`) |
 | Rules + invariants + dry-run | `app/gate/rules.py`, `app/gate/default_rules.yaml` |
 | Intake, attestations, run tokens | `app/gate/intake.py`, `app/gate/attest.py`, harness hooks, `dagRunner.ts`, `piWorkerExtension.ts`, `makiWorkerPlugin.lua` |
 | Review queue & clean Skills UI | **Brain → Gate (`#/knowledge`)** & **Brain → Skills (`#/skills`)** (**Clear Inject Stats** & **Clear Central Skills**); `/santa review`; 14-day expiry = reject |

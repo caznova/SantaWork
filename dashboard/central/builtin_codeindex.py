@@ -180,7 +180,66 @@ class BuiltinCodeIndex:
                     content TEXT NOT NULL DEFAULT '', PRIMARY KEY (generation, path));
             """)
             self._con.commit()
+        self._synced_sig: tuple[str, int] | None = None
+        self._reindexing_bg = False
         self.watcher = None
+
+    def _current_code_signature(self) -> tuple[str, int] | None:
+        cur_sig = self.vectors.collection_signature("code")
+        if cur_sig is not None:
+            return cur_sig
+        with self._db_lock:
+            row = self._con.execute("SELECT length(vector) FROM chunk_vectors LIMIT 1").fetchone()
+        if row is not None and row[0]:
+            return "legacy", int(row[0]) // 4
+        return None
+
+    def _reindex_mirrors_background(self, pending_files: list[tuple[str, str, str]]) -> None:
+        try:
+            for pid, wid, rel_path in pending_files:
+                safe = _safe_rel_path(rel_path)
+                if not safe:
+                    continue
+                f = self._mirror_root(pid, wid) / safe
+                if not f.is_file():
+                    continue
+                try:
+                    txt = f.read_text(encoding="utf-8", errors="replace")
+                    self._store_file(pid, wid, safe, txt)
+                except Exception:
+                    pass
+                time.sleep(0.005)
+        finally:
+            self._reindexing_bg = False
+
+    def _ensure_vectors_current(self, allow_bg_rebuild: bool = True) -> None:
+        sig_fn = getattr(self.embedder, "signature", None)
+        cur_sig = self._current_code_signature()
+        if cur_sig is None:
+            return
+        self.embedder.ensure_loaded()
+        target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+        if self._synced_sig == target_sig and cur_sig == target_sig:
+            return
+        pending_files: list[tuple[str, str, str]] = []
+        with self._db_lock:
+            if cur_sig != target_sig:
+                pending_files = list(self._con.execute(
+                    "SELECT project_id, worktree_id, path FROM files").fetchall())
+                self.vectors.clear_collection("code")
+                with self._con:
+                    self._con.execute("DELETE FROM chunk_vectors")
+                    self._con.execute("UPDATE files SET sha256 = ''")
+            self.vectors.set_collection_signature("code", *target_sig)
+            self._synced_sig = target_sig
+        if allow_bg_rebuild and pending_files and not self._reindexing_bg:
+            self._reindexing_bg = True
+            threading.Thread(
+                target=self._reindex_mirrors_background,
+                args=(pending_files,),
+                name="codeindex-model-reindex",
+                daemon=True,
+            ).start()
 
     def _extract(self, path: str, text: str) -> tuple:
         lines = text.splitlines()
@@ -212,6 +271,7 @@ class BuiltinCodeIndex:
                 "sha256": hashlib.sha256(body.encode(errors="replace")).hexdigest()}
 
     def _store_file(self, project_id: str, worktree_id: str, path: str, text: str) -> dict:
+        self._ensure_vectors_current(allow_bg_rebuild=False)
         sha = hashlib.sha256(text.encode(errors="replace")).hexdigest()
         with self._db_lock:
             prev = self._con.execute(
@@ -287,6 +347,12 @@ class BuiltinCodeIndex:
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?)", chunk_rows)
         self.vectors.delete_many("code", old_keys)
         self.vectors.upsert_many("code", vec_items)
+        if vec_items:
+            sig_fn = getattr(self.embedder, "signature", None)
+            target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+            if self._synced_sig != target_sig:
+                self.vectors.set_collection_signature("code", *target_sig)
+                self._synced_sig = target_sig
         return {"embedded": len(missing_chunks), "chunks": len(chunks),
                 "symbols": len(symbols), "unchanged": 0}
 
@@ -550,6 +616,7 @@ class BuiltinCodeIndex:
                 scores[row["chunk_key"]] = struct if mode == "structural" else 0.4 * struct
         if mode in ("semantic", "hybrid"):
             try:
+                self._ensure_vectors_current(allow_bg_rebuild=True)
                 hits = self.vectors.search(
                     "code", self.embedder.embed([query], kind="query")[0], limit=max(limit * 4, 20),
                     filter_fn=lambda meta: meta.get("project_id") == project_id)

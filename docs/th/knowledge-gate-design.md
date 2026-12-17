@@ -8,7 +8,7 @@
 
 ## สถานะปัจจุบันใน SantaWork v2 (Built-in CPU 100%) — อ่านส่วนนี้ก่อน
 
-ใน **SantaWork** (พอร์ต `19898`, `http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`) ระบบ **Worker-Memory + Knowledge Gate**, **Memory Reorganizer** และ **Skill-Resolver** ถูกรวมเข้ามาทำงาน **ภายในโปรเซสเดียวกับเซิร์ฟเวอร์หลักบน CPU 100%** (`dashboard/central/builtin_memory.py`, `builtin_skills.py` และ `router.py`) โดยจัดเก็บข้อมูลใน SQLite WAL ใต้ `~/.santawork/central/*.db` (`worker_memory.db` และ `skills_store.db` ภายใต้ `SANTAWORK_HOME`) และสร้างเวกเตอร์ด้วย ONNX Runtime (`CPUExecutionProvider`, โมเดล `Xenova/multilingual-e5-small`) **ไม่มีการรันโปรเซสแยกบนพอร์ต `:19642`/`:19753`, ไม่มีไฟล์ `.plist` หรือบริการ `launchd` และไม่มีระบบแจ้งเตือนผ่าน Telegram**
+ใน **SantaWork** (พอร์ต `19898`, `http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`) ระบบ **Worker-Memory + Knowledge Gate**, **Memory Reorganizer** และ **Skill-Resolver** ถูกรวมเข้ามาทำงาน **ภายในโปรเซสเดียวกับเซิร์ฟเวอร์หลักบน CPU 100%** (`dashboard/central/builtin_memory.py`, `builtin_skills.py` และ `router.py`) โดยจัดเก็บข้อมูลใน SQLite WAL ใต้ `~/.santawork/central/*.db` (`worker_memory.db` และ `skills_store.db` ภายใต้ `SANTAWORK_HOME`) และสร้างเวกเตอร์ด้วย ONNX Runtime (`CPUExecutionProvider`, โมเดล `onnx-community/embeddinggemma-300m-ONNX` ขนาด `768` มิติ) **ไม่มีการรันโปรเซสแยกบนพอร์ต `:19642`/`:19753`, ไม่มีไฟล์ `.plist` หรือบริการ `launchd` และไม่มีระบบแจ้งเตือนผ่าน Telegram**
 
 ผู้ดูแลระบบ (the operator) กำหนดหลักการชัดเจนว่าเกตนี้มีไว้ **กันข้อมูลขยะและข้อมูลลับรั่วไหล ไม่ใช่สร้างความซับซ้อนเกินจำเป็นสำหรับระบบผู้ใช้เดี่ยว**:
 

@@ -1,9 +1,10 @@
 """Built-in CPU-only neural embedding engine.
 
 Runs a real ONNX transformer strictly on CPU with bounded intra/inter-op threads so background
-indexing never starves the main dashboard server. Default model: Xenova/multilingual-e5-small
-(384-dim, Thai/English/Code), cached under `~/.santawork/models/multilingual-e5-small`
-(override with SANTAWORK_MODELS_DIR / SANTAWORK_EMBED_MODEL).
+indexing never starves the main dashboard server. Default model:
+onnx-community/embeddinggemma-300m-ONNX (768-dim, Matryoshka MRL-ready, Thai/English/Code),
+cached under `~/.santawork/models/embeddinggemma-300m-ONNX`
+(override with SANTAWORK_MODELS_DIR / SANTAWORK_EMBED_MODEL / SANTAWORK_EMBED_DIM).
 """
 from __future__ import annotations
 
@@ -16,9 +17,39 @@ from pathlib import Path
 
 import numpy as np
 
-DEFAULT_MODEL = "Xenova/multilingual-e5-small"
-DEFAULT_DIM = 384
+DEFAULT_MODEL = "onnx-community/embeddinggemma-300m-ONNX"
+DEFAULT_DIM = 768
+
+GEMMA_PREFIXES = {
+    "query": "task: search result | query: ",
+    "passage": "title: none | text: ",
+}
 E5_PREFIXES = {"query": "query: ", "passage": "passage: "}
+ARCTIC_PREFIXES = {"query": "query: ", "passage": ""}
+PLAIN_PREFIXES = {"query": "", "passage": ""}
+
+
+def _model_profile(model_id: str) -> tuple[dict[str, str], str, int]:
+    """Return (prefixes, fallback_pooling, max_tokens) for a known ONNX embedding family."""
+    low = (model_id or "").lower()
+    if "embeddinggemma" in low:
+        return GEMMA_PREFIXES, "mean", 2048
+    if "arctic-embed" in low:
+        return ARCTIC_PREFIXES, "cls", 2048
+    if "bge-m3" in low or "gte-multilingual" in low:
+        return PLAIN_PREFIXES, "cls", 2048
+    return E5_PREFIXES, "mean", 512
+
+
+def _needs_external_data(onnx_file: Path) -> bool:
+    """Detect ONNX graphs that store tensor weights in a companion `<name>_data` file."""
+    try:
+        if not onnx_file.is_file() or onnx_file.stat().st_size >= 16 * 1024 * 1024:
+            return False
+        marker = (onnx_file.name + "_data").encode("utf-8")
+        return marker in onnx_file.read_bytes()
+    except OSError:
+        return False
 
 
 def _l2_normalize(mat: np.ndarray) -> np.ndarray:
@@ -37,38 +68,59 @@ class CpuEmbedder:
                  embed_fn=None, onnx_path: str | None = None, tokenizer_path: str | None = None,
                  dim: int | None = None):
         self.model_id = (model_id or os.environ.get("SANTAWORK_EMBED_MODEL")
-                         or os.environ.get("SANTAWORK_EMBED_MODEL") or DEFAULT_MODEL)
+                         or os.environ.get("SANTACLAUDE_EMBED_MODEL") or DEFAULT_MODEL)
         home_dir = Path(os.environ.get("SANTAWORK_HOME") or (Path.home() / ".santawork"))
         base = Path(os.environ.get("SANTAWORK_MODELS_DIR")
-                    or os.environ.get("SANTAWORK_MODELS_DIR")
+                    or os.environ.get("SANTACLAUDE_MODELS_DIR")
                     or (home_dir / "models"))
         self.cache_dir = Path(cache_dir) if cache_dir else base / self.model_id.split("/")[-1]
         self._embed_fn = embed_fn
         self._onnx_path = Path(onnx_path) if onnx_path else None
         self._tokenizer_path = Path(tokenizer_path) if tokenizer_path else None
-        self.dim = int(dim or DEFAULT_DIM)
+        env_dim = os.environ.get("SANTAWORK_EMBED_DIM") or os.environ.get("SANTACLAUDE_EMBED_DIM")
+        explicit_dim = dim if dim is not None else (int(env_dim) if env_dim else None)
+        self._explicit_dim = int(explicit_dim) if explicit_dim is not None else None
+        self.dim = int(self._explicit_dim or DEFAULT_DIM)
+        self._prefixes, self._default_pooling, self._max_length = _model_profile(self.model_id)
+        self._pooling = self._default_pooling
         self._session = None
         self._tokenizer = None
         self._input_names: set = set()
         self._output_name = ""
         self._lock = threading.RLock()
 
+    def signature(self) -> tuple[str, int]:
+        if self._embed_fn is not None:
+            return f"fn:{self.model_id}", int(self.dim)
+        if self._onnx_path is not None:
+            return f"onnx:{self._onnx_path}", int(self.dim)
+        return self.model_id, int(self.dim)
+
     def _download(self, *filenames: str) -> Path:
         model_leaf = self.model_id.split("/")[-1]
+        user = os.environ.get("USER") or ""
         fallback_dirs = [
             self.cache_dir,
-            Path("/Users") / (os.environ.get("USER") or "") / ".santawork" / "models" / model_leaf,
+            Path("/Users") / user / ".santawork" / "models" / model_leaf,
             Path.home() / ".santawork" / "models" / model_leaf,
+            Path("/Users") / user / ".santaclaude" / "models" / model_leaf,
+            Path.home() / ".santaclaude" / "models" / model_leaf,
         ]
         for name in filenames:
             for d in fallback_dirs:
                 local = d / name
                 if local.is_file():
+                    if _needs_external_data(local) and not (d / (name + "_data")).is_file():
+                        continue
                     return local
             try:
                 from huggingface_hub import hf_hub_download
-                return Path(hf_hub_download(repo_id=self.model_id, filename=name,
-                                            local_dir=str(self.cache_dir)))
+                downloaded = Path(hf_hub_download(repo_id=self.model_id, filename=name,
+                                                  local_dir=str(self.cache_dir)))
+                if _needs_external_data(downloaded) and not (downloaded.parent / (downloaded.name + "_data")).is_file():
+                    hf_hub_download(repo_id=self.model_id, filename=name + "_data",
+                                    local_dir=str(self.cache_dir))
+                return downloaded
             except Exception:
                 continue
         raise RuntimeError(f"cannot obtain any of {filenames} for {self.model_id} "
@@ -93,13 +145,25 @@ class CpuEmbedder:
             providers = session.get_providers()
             if providers != ["CPUExecutionProvider"]:
                 raise RuntimeError(f"CPU-only enforcement failed, session providers={providers}")
-            self._output_name = session.get_outputs()[0].name
+            outputs = session.get_outputs()
+            by_name = {o.name: o for o in outputs}
+            if "sentence_embedding" in by_name:
+                chosen = by_name["sentence_embedding"]
+                self._pooling = "direct"
+            else:
+                chosen = outputs[0]
+                self._pooling = self._default_pooling
+            self._output_name = chosen.name
             self._input_names = {i.name for i in session.get_inputs()}
-            out_shape = session.get_outputs()[0].shape
+            out_shape = chosen.shape
             if out_shape and isinstance(out_shape[-1], int):
-                self.dim = int(out_shape[-1])
+                native_dim = int(out_shape[-1])
+                if self._explicit_dim is not None and 0 < self._explicit_dim <= native_dim:
+                    self.dim = self._explicit_dim
+                else:
+                    self.dim = native_dim
             tok = Tokenizer.from_file(str(tok_path))
-            tok.enable_truncation(max_length=512)
+            tok.enable_truncation(max_length=self._max_length)
             self._tokenizer = tok
             self._session = session
 
@@ -117,9 +181,11 @@ class CpuEmbedder:
 
     def embed(self, texts, kind: str = "query") -> np.ndarray:
         texts = [str(t) for t in texts]
-        prefix = E5_PREFIXES["passage"] if kind == "passage" else E5_PREFIXES["query"]
+        prefix = self._prefixes["passage"] if kind == "passage" else self._prefixes["query"]
         if self._embed_fn is not None:
             vecs = np.asarray(self._embed_fn([prefix + t for t in texts]), dtype=np.float32)
+            if vecs.ndim == 2 and vecs.shape[-1] > self.dim:
+                vecs = vecs[:, :self.dim]
             return _l2_normalize(vecs)
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
@@ -138,7 +204,10 @@ class CpuEmbedder:
                 encodings = tokenizer.encode_batch([prefix + t for t in batch])
                 input_names = set(self._input_names)
                 output_name = self._output_name
-            max_len = min(512, max((len(e.ids) for e in encodings), default=1) or 1)
+                pooling = self._pooling
+                max_cap = self._max_length
+                target_dim = self.dim
+            max_len = min(max_cap, max((len(e.ids) for e in encodings), default=1) or 1)
             input_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
             attn = np.zeros((len(encodings), max_len), dtype=np.int64)
             for row, enc in enumerate(encodings):
@@ -153,8 +222,15 @@ class CpuEmbedder:
                 feed["attention_mask"] = attn
             if "token_type_ids" in input_names:
                 feed["token_type_ids"] = np.zeros_like(input_ids)
-            hidden = session.run([output_name], feed)[0].astype(np.float32)
-            mask = attn.astype(np.float32)
-            pooled = (hidden * mask[..., None]).sum(axis=1) / np.maximum(mask.sum(axis=1, keepdims=True), 1e-9)
+            raw = session.run([output_name], feed)[0].astype(np.float32)
+            if pooling == "direct" or raw.ndim == 2:
+                pooled = raw
+            elif pooling == "cls":
+                pooled = raw[:, 0, :]
+            else:
+                mask = attn.astype(np.float32)
+                pooled = (raw * mask[..., None]).sum(axis=1) / np.maximum(mask.sum(axis=1, keepdims=True), 1e-9)
+            if pooled.shape[-1] > target_dim:
+                pooled = pooled[:, :target_dim]
             out_batches.append(_l2_normalize(pooled))
         return np.vstack(out_batches) if len(out_batches) > 1 else out_batches[0]

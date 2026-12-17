@@ -51,6 +51,7 @@ class BuiltinSkills:
         self.db_path = central / "skills_store.db"
         self.embedder = embedder or CpuEmbedder()
         self.vectors = VectorStore(self.db_path)
+        self._synced_sig: tuple[str, int] | None = None
         self._db_lock = threading.RLock()
         self._con = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         with self._db_lock:
@@ -68,7 +69,32 @@ class BuiltinSkills:
             """)
             self._con.commit()
 
+    def _ensure_vectors_current(self) -> None:
+        sig_fn = getattr(self.embedder, "signature", None)
+        cur_sig = self.vectors.collection_signature("skills")
+        if cur_sig is None:
+            return
+        self.embedder.ensure_loaded()
+        target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+        if self._synced_sig == target_sig and cur_sig == target_sig:
+            return
+        with self._db_lock:
+            if cur_sig != target_sig:
+                rows = self._con.execute("SELECT id, name, description, skill_md FROM skills").fetchall()
+                self.vectors.clear_collection("skills")
+                if rows:
+                    texts = [f"{r[1]}\n{r[2]}\n{r[3][:2000]}" for r in rows]
+                    vecs = self.embedder.embed(texts, kind="passage")
+                    items = [
+                        (r[0], vec, {"id": r[0], "name": r[1], "description": r[2]})
+                        for r, vec in zip(rows, vecs)
+                    ]
+                    self.vectors.upsert_many("skills", items)
+            self.vectors.set_collection_signature("skills", *target_sig)
+            self._synced_sig = target_sig
+
     def learn(self, payload: dict) -> tuple:
+        self._ensure_vectors_current()
         skill_id = str((payload or {}).get("skill_id") or "").strip()
         skill_md = str(payload.get("skill_md") or "")
         if not skill_id or len(skill_id) > 128:
@@ -103,6 +129,11 @@ class BuiltinSkills:
                 [(skill_id, rel, b64) for rel, b64 in companions])
         self.vectors.upsert("skills", skill_id, vec,
                             {"id": skill_id, "name": name, "description": desc})
+        sig_fn = getattr(self.embedder, "signature", None)
+        target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
+        if self._synced_sig != target_sig:
+            self.vectors.set_collection_signature("skills", *target_sig)
+            self._synced_sig = target_sig
         return 200, {"status": "ok", "skill_id": skill_id, "name": name,
                      "companion_count": len(companions)}
 
@@ -151,6 +182,7 @@ class BuiltinSkills:
             return 200, {"shortlist": [], "skills": [], "selector": "cpu_embedding"}
         sem = {}
         try:
+            self._ensure_vectors_current()
             for item_id, score, _ in self.vectors.search(
                     "skills", self.embedder.embed([query], kind="query")[0], limit=len(rows)):
                 sem[item_id] = score

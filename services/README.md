@@ -10,7 +10,7 @@ In production **SantaWork**, all Central Services run **built-in and in-process 
 - **Zero external infrastructure** — no GPU, no external Qdrant or Ollama daemon, no `9router`, no `mTLS` sidecars, and **zero Telegram alert hooks**.
 - **Reference / standalone Python packages (`services/*`)** — the subdirectories under `services/` (`services/worker-memory/`, `services/skill-resolver/`, `services/code-index/`) remain in the repository as **reference/standalone Python implementations** of the underlying service contracts and protocols. You do **not** deploy or register `services/*` separately to run SantaWork.
 
-Install the root `requirements.txt` in the server's Python environment. On first semantic query or indexing pass, the [CPU embedder](../dashboard/central/cpu_embedder.py) downloads `Xenova/multilingual-e5-small`, caches it locally, and runs ONNX Runtime with `CPUExecutionProvider`.
+Install the root `requirements.txt` in the server's Python environment. On first semantic query or indexing pass, the [CPU embedder](../dashboard/central/cpu_embedder.py) downloads `onnx-community/embeddinggemma-300m-ONNX` (`768` dims, INT8 quantized), caches it locally, and runs ONNX Runtime with `CPUExecutionProvider` (see the [cross-lingual & Thai benchmark table in README.md](../README.md#cross-lingual--thai-retrieval-benchmark-cpu-onnx-int8-on-production-corpus)).
 
 ## Built-in Central Service Routes (`http://127.0.0.1:19898`)
 

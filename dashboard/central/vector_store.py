@@ -26,8 +26,37 @@ class VectorStore:
                 "collection TEXT NOT NULL, item_id TEXT NOT NULL,"
                 "vector BLOB NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}',"
                 "updated_at REAL NOT NULL, PRIMARY KEY (collection, item_id))")
+            self._con.execute(
+                "CREATE TABLE IF NOT EXISTS vector_meta ("
+                "collection TEXT PRIMARY KEY, model_id TEXT NOT NULL,"
+                "dim INTEGER NOT NULL, updated_at REAL NOT NULL)")
             self._con.commit()
         self._cache: dict = {}
+
+    def collection_signature(self, collection: str) -> tuple[str, int] | None:
+        with self._lock:
+            meta = self._con.execute(
+                "SELECT model_id, dim FROM vector_meta WHERE collection=?",
+                (collection,),
+            ).fetchone()
+            if meta is not None:
+                return str(meta[0]), int(meta[1])
+            legacy = self._con.execute(
+                "SELECT length(vector) FROM vectors WHERE collection=? LIMIT 1",
+                (collection,),
+            ).fetchone()
+            if legacy is not None and legacy[0]:
+                return "legacy", int(legacy[0]) // 4
+            return None
+
+    def set_collection_signature(self, collection: str, model_id: str, dim: int) -> None:
+        with self._lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO vector_meta (collection, model_id, dim, updated_at)"
+                " VALUES (?, ?, ?, ?)",
+                (collection, str(model_id), int(dim), time.time()),
+            )
+            self._con.commit()
 
     def _dirty(self, collection: str) -> None:
         entry = self._cache.get(collection)

@@ -4,7 +4,7 @@ Knowledge Gate, Skill Resolver, Code Index, and Mesh Master-forwarding router.
 Runs 100% offline and deterministically: the real-ONNX tests build a tiny valid 1-layer ONNX
 graph (hand-encoded protobuf, Gather over an embedding table) + a real tokenizers WordLevel
 tokenizer.json, then load them with onnxruntime using ONLY CPUExecutionProvider. The real
-Xenova/multilingual-e5-small path is exercised when the model is cached (or online).
+onnx-community/embeddinggemma-300m-ONNX path is exercised when the model is cached (or online).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from dashboard.central.builtin_codeindex import BuiltinCodeIndex
 from dashboard.central.builtin_memory import BuiltinMemory
 from dashboard.central.builtin_skills import BuiltinSkills
-from dashboard.central.cpu_embedder import CpuEmbedder
+from dashboard.central.cpu_embedder import DEFAULT_DIM, DEFAULT_MODEL, CpuEmbedder, _needs_external_data
 from dashboard.central.router import CentralServicesManager
 
 # ---------------------------------------------------------------- deterministic embed fn
@@ -149,26 +149,65 @@ def test_cpu_embedder_injected_embed_fn_is_deterministic():
     assert emb.status()["provider"] == "CPUExecutionProvider"
 
 
-def test_real_multilingual_e5_small_if_available():
-    cache = (Path.home() / ".santawork" / "models" / "multilingual-e5-small")
-    has_model = (cache / "tokenizer.json").is_file() and (
-        (cache / "onnx" / "model_quantized.onnx").is_file() or (cache / "onnx" / "model.onnx").is_file())
+def test_real_embeddinggemma_300m_if_available():
+    assert DEFAULT_MODEL == "onnx-community/embeddinggemma-300m-ONNX"
+    assert DEFAULT_DIM == 768
+    caches = [
+        Path.home() / ".santawork" / "models" / "embeddinggemma-300m-ONNX",
+        Path.home() / ".santaclaude" / "models" / "embeddinggemma-300m-ONNX",
+    ]
+    has_model = any(
+        (c / "tokenizer.json").is_file()
+        and (c / "onnx" / "model_quantized.onnx").is_file()
+        and (c / "onnx" / "model_quantized.onnx_data").is_file()
+        for c in caches
+    )
     if not has_model:
-        import os
-        os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "5")
-        try:
-            probe = CpuEmbedder()
-            probe.ensure_loaded()
-            probe.unload()
-        except Exception:
-            pytest.skip("Xenova/multilingual-e5-small not cached and not downloadable (offline)")
+        pytest.skip("onnx-community/embeddinggemma-300m-ONNX not cached locally (offline)")
     emb = CpuEmbedder()
     vecs = emb.embed(["สวัสดีครับ hello world", "def parse_json_config(): pass"], kind="passage")
-    assert vecs.shape == (2, 384) and vecs.dtype == np.float32
+    assert vecs.shape == (2, 768) and vecs.dtype == np.float32
     assert np.allclose(np.linalg.norm(vecs, axis=1), 1.0, atol=1e-4)
     assert emb._session.get_providers() == ["CPUExecutionProvider"]
     assert emb.status()["device"] == "cpu"
     emb.unload()
+
+
+def test_external_data_marker_and_auto_reindex_on_model_upgrade(tmp_path):
+    f1 = tmp_path / "model_quantized.onnx"
+    f1.write_bytes(b"\x08\x08external\x00model_quantized.onnx_data\x00")
+    assert _needs_external_data(f1) is True
+
+    old_emb = CpuEmbedder(
+        model_id="Xenova/multilingual-e5-small",
+        embed_fn=lambda xs: hash_embed(xs, 384),
+        dim=384,
+    )
+    mem_old = BuiltinMemory(tmp_path, embedder=old_emb)
+    sk_old = BuiltinSkills(tmp_path, embedder=old_emb)
+    mem_old.handle("POST", "v1/santa/remember", {}, {
+        "text": "deploy target port is 8080", "origin": "human", "role": "boss"})
+    sk_old.handle("POST", "rpc", {}, {
+        "action": "learn_skill",
+        "payload": {"skill_id": "sk1", "skill_name": "JSON Config", "skill_md": "Parse JSON config files."},
+    })
+    for svc in (mem_old, sk_old):
+        svc.vectors._con.execute("DELETE FROM vector_meta")
+        svc.vectors._con.commit()
+
+    new_emb = CpuEmbedder(
+        model_id="onnx-community/embeddinggemma-300m-ONNX",
+        embed_fn=lambda xs: hash_embed(xs, 768),
+        dim=768,
+    )
+    mem_new = BuiltinMemory(tmp_path, embedder=new_emb)
+    sk_new = BuiltinSkills(tmp_path, embedder=new_emb)
+    st, res = mem_new.handle("POST", "v1/santa/recall", {}, {"query": "deploy target port", "limit": 5})
+    assert st == 200 and "8080" in res["memories"][0]["text"]
+    assert mem_new.vectors.collection_signature("memories") == ("fn:onnx-community/embeddinggemma-300m-ONNX", 768)
+    st, res = sk_new.handle("POST", "rpc", {}, {"action": "resolve", "payload": {"query": "json config"}})
+    assert st == 200 and res["shortlist"][0]["id"] == "sk1"
+    assert sk_new.vectors.collection_signature("skills") == ("fn:onnx-community/embeddinggemma-300m-ONNX", 768)
 
 
 # ---------------------------------------------------------------- (b) Worker Memory + Knowledge Gate

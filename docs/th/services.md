@@ -5,7 +5,7 @@
 เมื่อเริ่มต้น[เซิร์ฟเวอร์ SantaWork](../../README.th.md) บนพอร์ต `19898` (`http://127.0.0.1:19898`, `SANTAWORK_PORT=19898`) หรือเปิดแอปเดสก์ท็อป `SantaWork.app` [ตัวจัดเส้นทางส่วนกลาง](../../dashboard/central/router.py) (`CentralServicesManager`) จะรันบริการส่วนกลางและงานดูแลเบื้องหลังทั้งหมด **ภายในโปรเซสเดียวกันบน CPU 100%** โดยจัดเก็บฐานข้อมูล SQLite WAL ไว้ที่ `~/.santawork/central/*.db` (`SANTAWORK_HOME`)
 
 - **ไม่ต้องติดตั้งแยก:** ไม่ต้องรันแต่ละโฟลเดอร์ใน `services/` เป็นโปรเซสแยก ไม่ต้องใช้ GPU ไม่ต้องติดตั้งฐานข้อมูลเวกเตอร์ภายนอก (เช่น Qdrant หรือ Ollama) **ไม่มีไฟล์ `.plist` หรือบริการ `launchd`** และ **ไม่มีระบบแจ้งเตือนผ่าน Telegram**
-- **การฝังเวกเตอร์บน CPU:** ติดตั้งแพ็กเกจจาก `requirements.txt` ที่รากของโปรเจกต์เพียงครั้งเดียว [ตัวสร้างเวกเตอร์บน CPU](../../dashboard/central/cpu_embedder.py) จะดาวน์โหลดโมเดล `Xenova/multilingual-e5-small` อัตโนมัติเมื่อใช้งานครั้งแรก เก็บแคชไว้ในเครื่อง และประมวลผลผ่าน ONNX Runtime ด้วย `CPUExecutionProvider`
+- **การฝังเวกเตอร์บน CPU:** ติดตั้งแพ็กเกจจาก `requirements.txt` ที่รากของโปรเจกต์เพียงครั้งเดียว [ตัวสร้างเวกเตอร์บน CPU](../../dashboard/central/cpu_embedder.py) จะดาวน์โหลดโมเดล `onnx-community/embeddinggemma-300m-ONNX` (`768` มิติ รุ่น INT8 Quantized) อัตโนมัติเมื่อใช้งานครั้งแรก เก็บแคชไว้ในเครื่อง และประมวลผลผ่าน ONNX Runtime ด้วย `CPUExecutionProvider` (ดูตารางผลทดสอบภาษาไทยและข้ามภาษาได้ที่ [README.th.md](../../README.th.md#ผลทดสอบ-benchmark-ภาษาไทยและข้ามภาษา-cpu-onnx-int8-บนคลังข้อมูลจริง))
 
 ## เส้นทางบริการและฐานข้อมูลในตัว
 

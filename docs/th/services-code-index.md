@@ -10,7 +10,7 @@
 
 - **ฐานข้อมูล SQLite WAL (`~/.santawork/central/code_index.db`):** จัดเก็บข้อมูลภายใต้ `SANTAWORK_HOME` (`~/.santawork/`) ประกอบด้วยตาราง `files`, `chunks`, `chunk_vectors` และ `sync_generations`
 - **การสกัดโครงสร้างสัญลักษณ์ (Structural Symbol Extraction):** แยกส่วนโค้ดพร้อมบันทึกหมายเลขบรรทัดและชื่อสัญลักษณ์ (`def`, `class`, `function`, `interface`, `type`, `struct`, `enum`, `func`, `fn`, `protocol`, `trait`, `impl`, `extension`) รองรับทั้ง Python, TypeScript, JavaScript, Swift, Rust, Go และภาษาหลักอื่น ๆ (เพดานขนาดต่อบล็อก `MAX_CHUNK_LINES = 120` บรรทัด)
-- **การฝังเวกเตอร์ความหมายบน CPU และแคช SHA-256:** ใช้ [`CpuEmbedder`](../../dashboard/central/cpu_embedder.py) รันโมเดล `Xenova/multilingual-e5-small` บน ONNX Runtime (`CPUExecutionProvider`) โดยคำนวณค่าแฮช SHA-256 ของแต่ละ chunk เก็บไว้ใน `chunk_vectors` ทำให้ไฟล์หรือบล็อกโค้ดที่ไม่เปลี่ยนแปลงไม่ถูกนำมาสร้างเวกเตอร์ซ้ำ
+- **การฝังเวกเตอร์ความหมายบน CPU และแคช SHA-256:** ใช้ [`CpuEmbedder`](../../dashboard/central/cpu_embedder.py) รันโมเดล `onnx-community/embeddinggemma-300m-ONNX` (`768` มิติ) บน ONNX Runtime (`CPUExecutionProvider`) โดยคำนวณค่าแฮช SHA-256 ของแต่ละ chunk เก็บไว้ใน `chunk_vectors` ทำให้ไฟล์หรือบล็อกโค้ดที่ไม่เปลี่ยนแปลงไม่ถูกนำมาสร้างเวกเตอร์ซ้ำ (และมีระบบ Re-index อัตโนมัติเมื่อเปลี่ยนรุ่นโมเดลหรือจำนวนมิติ)
 - **การกรองไฟล์อัตโนมัติ:** เคารพกฎใน `.gitignore` ของโปรเจกต์ และข้ามโฟลเดอร์ build/cache โดยอัตโนมัติ (ได้แก่ `.git`, `node_modules`, `.venv`, `venv`, `.worktrees`, `dist`, `build`, `__pycache__`, `target`, `.gradle`, `Pods` ฯลฯ) รวมถึงข้ามไฟล์ไบนารีและไฟล์ที่มีขนาดเกิน `256 KB`
 
 ## การเฝ้าดูโฟลเดอร์และการจัดการใน Mission Control
