@@ -10,7 +10,6 @@ import json
 import sqlite3
 import threading
 import time
-from pathlib import Path
 
 import numpy as np
 
@@ -18,9 +17,10 @@ import numpy as np
 class VectorStore:
     def __init__(self, db_path):
         self._lock = threading.RLock()
-        self._con = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._con = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
         with self._lock:
             self._con.execute("PRAGMA journal_mode=WAL")
+            self._con.execute("PRAGMA synchronous=NORMAL")
             self._con.execute(
                 "CREATE TABLE IF NOT EXISTS vectors ("
                 "collection TEXT NOT NULL, item_id TEXT NOT NULL,"
@@ -47,10 +47,39 @@ class VectorStore:
             self._con.commit()
             self._dirty(collection)
 
+    def upsert_many(self, collection: str, items: list[tuple[str, object, dict | None]]) -> None:
+        if not items:
+            return
+        now = time.time()
+        rows = []
+        for item_id, vector, metadata in items:
+            vec = np.asarray(vector, dtype=np.float32).reshape(-1)
+            if not np.isfinite(vec).all():
+                continue
+            rows.append((collection, item_id, vec.tobytes(),
+                         json.dumps(metadata or {}, ensure_ascii=False), now))
+        if not rows:
+            return
+        with self._lock:
+            self._con.executemany(
+                "INSERT OR REPLACE INTO vectors (collection, item_id, vector, metadata_json, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)", rows)
+            self._con.commit()
+            self._dirty(collection)
+
     def delete(self, collection: str, item_id: str) -> None:
         with self._lock:
             self._con.execute("DELETE FROM vectors WHERE collection=? AND item_id=?",
                               (collection, item_id))
+            self._con.commit()
+            self._dirty(collection)
+
+    def delete_many(self, collection: str, item_ids: list[str]) -> None:
+        if not item_ids:
+            return
+        with self._lock:
+            self._con.executemany("DELETE FROM vectors WHERE collection=? AND item_id=?",
+                                  [(collection, iid) for iid in item_ids])
             self._con.commit()
             self._dirty(collection)
 

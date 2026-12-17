@@ -1,12 +1,11 @@
-"""Service tab: codeindex — Code Index dashboard for the SantaClaude code index.
+"""Service tab: codeindex — Code Index dashboard for SantaClaude's built-in Code Index & Watcher.
 
-All read data comes from the SantaClaude code index (CODE_INDEX_URL, MCP JSON-RPC over HTTP) plus the
-built-in in-app folder watcher (`/api/v1/watchers`; no launchd, no plist). An optional admin token is only
-ever sent upstream in the Authorization header — never returned to the browser, never logged.
+All read data comes from the built-in Code Index (CODE_INDEX_URL, MCP JSON-RPC) plus the
+built-in async folder watcher (`/api/v1/watchers`; no launchd, no plist).
 
 Endpoints (GET /api/svc/codeindex/<sub>):
-    overview[?fresh=1]                         upstream health + latency, local watcher jobs, one card per index
-    search?project_id&worktree_id&q&mode&limit search_code playground → [{path, line, name, kind, score, …}]
+    overview[?fresh=1]                         upstream health + latency, built-in watcher jobs, one card per index
+    search?project_id&worktree_id&q&mode&limit search_code playground -> [{path, line, name, kind, score, ...}]
     lsp?project_id&worktree_id                 lsp_status backends (installed / version)
 
 POST /api/svc/codeindex/{delete_project, purge_stale, watch_add, watch_remove, watch_sync, watch_settings}.
@@ -19,13 +18,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from svc_common import CODE_INDEX_URL, ServiceError, read_token, svc_json
+if __package__:
+    from .svc_common import CODE_INDEX_URL, ServiceError, central_role_info, read_token, svc_json
+else:
+    from svc_common import CODE_INDEX_URL, ServiceError, central_role_info, read_token, svc_json
 
 TOKEN_REL = ".code-index/admin.token"
 CACHE_TTL = 10.0
 SEARCH_MODES = ("auto", "structural", "semantic", "hybrid")
 _SNIPPET_MAX = 400
-# 8 concurrent index_status calls got "Connection reset by peer" on ~1 in 13 calls from the real server; 4 got none.
 STATUS_WORKERS = 4
 
 _cache: dict = {}
@@ -50,43 +51,64 @@ def _cached(key: str, fn, fresh: bool = False):
 
 
 def _rpc(name: str, args: dict, timeout: float = 8.0):
-    """tools/call on the code index MCP endpoint → parsed JSON payload. Tool errors raise ServiceError."""
-    r = svc_json(CODE_INDEX_URL + "/mcp",
-                 {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
-                 token=read_token(TOKEN_REL), timeout=timeout)
+    """tools/call on the code index MCP endpoint -> parsed JSON payload. Tool errors raise ServiceError."""
+    r = svc_json(
+        CODE_INDEX_URL + "/mcp",
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
+        token=read_token(TOKEN_REL),
+        timeout=timeout,
+    )
     if r.get("error"):
         err = r["error"]
         raise ServiceError(502, f"{name}: {err.get('message') if isinstance(err, dict) else err}")
     res = r.get("result") or {}
     text = "".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict))
     if res.get("isError"):
-        if '"busy"' in text:  # {"status": "busy", "retry": true, "detail": "embedding worker busy (waited 20s)"}
+        if '"busy"' in text:
             raise ServiceError(503, f"{name}: upstream busy, retry later: {text[:300]}")
         m = re.match(r"ERROR (\d{3})\b", text)
         raise ServiceError(int(m.group(1)) if m else 502, f"{name}: {text[:300]}")
     try:
         return json.loads(text)
-    except ValueError:
-        raise ServiceError(502, f"{name}: non-JSON result: {text[:200]}")
+    except ValueError as exc:
+        raise ServiceError(502, f"{name}: non-JSON result: {text[:200]}") from exc
 
 
 def _health() -> dict:
     t0 = time.time()
+    role_meta = central_role_info()
+    target_url = (f"{role_meta['host_url'].rstrip('/')}{CODE_INDEX_URL}"
+                  if role_meta["storage_role"] == "client" and role_meta.get("host_url")
+                  else CODE_INDEX_URL)
     try:
         h = svc_json(CODE_INDEX_URL + "/health", timeout=5)
-        return {"ok": bool(h.get("ok", True)), "url": CODE_INDEX_URL, "latency_ms": round((time.time() - t0) * 1000, 1),
-                "transport": h.get("transport"), "service": h.get("service")}
+        return {
+            "ok": bool(h.get("ok", True)),
+            "url": target_url,
+            "latency_ms": round((time.time() - t0) * 1000, 1),
+            "transport": h.get("transport"),
+            "service": h.get("service"),
+            **role_meta,
+        }
     except ServiceError as e:
-        return {"ok": False, "url": CODE_INDEX_URL, "latency_ms": round((time.time() - t0) * 1000, 1),
-                "error": e.message}
+        return {
+            "ok": False,
+            "url": target_url,
+            "latency_ms": round((time.time() - t0) * 1000, 1),
+            "error": e.message,
+            **role_meta,
+        }
 
 
 def _watchers() -> dict:
-    """Built-in in-app watcher folders (GET /api/v1/watchers)."""
+    """Built-in in-app async watcher folders (GET /api/v1/watchers)."""
     try:
         w = svc_json(CODE_INDEX_URL + "/api/v1/watchers", token=read_token(TOKEN_REL), timeout=5)
-        return {"items": w.get("folders") or [], "settings": {k: v for k, v in w.items() if k != "folders"},
-                "error": None}
+        return {
+            "items": w.get("folders") or [],
+            "settings": {k: v for k, v in w.items() if k != "folders"},
+            "error": None,
+        }
     except ServiceError as e:
         return {"items": [], "settings": {}, "error": e.message}
 
@@ -97,7 +119,8 @@ def _card(project_id: str, worktree_id: str, st: dict) -> dict:
     caps = st.get("structural_capabilities") or {}
     job = st.get("embedding_job") or {}
     return {
-        "project_id": project_id, "worktree_id": worktree_id,
+        "project_id": project_id,
+        "worktree_id": worktree_id,
         "state": st.get("state"),
         "pending_generation": st.get("pending_generation"),
         "last_error": st.get("last_error"),
@@ -107,7 +130,9 @@ def _card(project_id: str, worktree_id: str, st: dict) -> dict:
         "source_instance": ready.get("source_instance"),
         "published": ready.get("published"),
         "seq": ready.get("seq"),
-        "files": counts.get("files"), "symbols": counts.get("symbols"), "edges": counts.get("edges"),
+        "files": counts.get("files"),
+        "symbols": counts.get("symbols"),
+        "edges": counts.get("edges"),
         "semantic_matches_structural": st.get("semantic_matches_structural"),
         "caps": {k: v for k, v in caps.items() if v is not None and k != "tree_sitter_error"},
         "embedding": {"status": job.get("status"), "points": (job.get("stats") or {}).get("points_total")} if job else None,
@@ -142,11 +167,16 @@ def _overview() -> dict:
     by_pid = {w.get("project_id"): w for w in watchers["items"]}
     for c in projects:
         c["watcher"] = by_pid.get(c["project_id"])
-    # ready indexes first, then by name
     projects.sort(key=lambda c: (c.get("state") != "ready", "error" in c, c["project_id"], c["worktree_id"]))
-    return {"checked_at": time.time(), "upstream": health, "watchers": watchers["items"],
-            "watchers_error": watchers["error"],
-            "watcher_settings": watchers["settings"], "projects": projects, "list_error": list_error}
+    return {
+        "checked_at": time.time(),
+        "upstream": health,
+        "watchers": watchers["items"],
+        "watchers_error": watchers["error"],
+        "watcher_settings": watchers["settings"],
+        "projects": projects,
+        "list_error": list_error,
+    }
 
 
 def _q(query: dict, key: str, default: str = "") -> str:
@@ -172,13 +202,28 @@ def _search(query: dict) -> tuple[int, dict]:
     results = []
     for r in (d.get("results") or []) if isinstance(d, dict) else []:
         snippet = r.get("snippet") or ""
-        results.append({"path": r.get("path"), "line": r.get("start_line"), "end_line": r.get("end_line"),
-                        "name": r.get("name"), "kind": r.get("kind"), "source": r.get("source"),
-                        "match": r.get("match"), "score": r.get("score"),
-                        "snippet": snippet[:_SNIPPET_MAX] + ("…" if len(snippet) > _SNIPPET_MAX else "")})
-    return 200, {"project_id": pid, "worktree_id": wt, "query": q, "mode_requested": mode,
-                 "mode_used": d.get("mode_used"), "generation": d.get("generation"), "branch": d.get("branch"),
-                 "semantic_matches_structural": d.get("semantic_matches_structural"), "results": results}
+        results.append({
+            "path": r.get("path"),
+            "line": r.get("start_line"),
+            "end_line": r.get("end_line"),
+            "name": r.get("name"),
+            "kind": r.get("kind"),
+            "source": r.get("source"),
+            "match": r.get("match"),
+            "score": r.get("score"),
+            "snippet": snippet[:_SNIPPET_MAX] + ("…" if len(snippet) > _SNIPPET_MAX else ""),
+        })
+    return 200, {
+        "project_id": pid,
+        "worktree_id": wt,
+        "query": q,
+        "mode_requested": mode,
+        "mode_used": d.get("mode_used"),
+        "generation": d.get("generation"),
+        "branch": d.get("branch"),
+        "semantic_matches_structural": d.get("semantic_matches_structural"),
+        "results": results,
+    }
 
 
 def _lsp(query: dict) -> tuple[int, dict]:
@@ -186,11 +231,18 @@ def _lsp(query: dict) -> tuple[int, dict]:
     if not pid:
         return 400, {"status": "error", "message": "project_id required"}
     d = _cached(f"lsp:{pid}/{wt}", lambda: _rpc("lsp_status", {"project_id": pid, "worktree_id": wt}, timeout=20))
-    backends = {k: {"installed": bool(v.get("installed")), "version": v.get("version"),
-                    "build_context": v.get("build_context")}
-                for k, v in ((d.get("backends") or {}) if isinstance(d, dict) else {}).items() if isinstance(v, dict)}
-    return 200, {"project_id": pid, "worktree_id": wt, "generation": d.get("generation"),
-                 "lifecycle": d.get("lifecycle"), "backends": backends}
+    backends = {
+        k: {"installed": bool(v.get("installed")), "version": v.get("version"), "build_context": v.get("build_context")}
+        for k, v in ((d.get("backends") or {}) if isinstance(d, dict) else {}).items()
+        if isinstance(v, dict)
+    }
+    return 200, {
+        "project_id": pid,
+        "worktree_id": wt,
+        "generation": d.get("generation"),
+        "lifecycle": d.get("lifecycle"),
+        "backends": backends,
+    }
 
 
 def handle_get(sub: str, query: dict) -> tuple[int, dict] | None:
@@ -209,6 +261,7 @@ def _validate_scope(pid, wt):
         if not isinstance(val, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", val):
             raise ServiceError(400, f"{key} must be a non-empty identifier without path separators")
 
+
 def _purge_stale(body: dict) -> tuple[int, dict]:
     global _cache_epoch
     dry_run = body.get("dry_run", True)
@@ -226,12 +279,19 @@ def _purge_stale(body: dict) -> tuple[int, dict]:
             _cache_epoch += 1
             _cache.clear()
     projects = result.get("projects") or []
-    return 200, {"status": "ok", "dry_run": bool(result.get("dry_run", dry_run)), "projects": projects,
-                 "total_stale_points": sum(sum(p["stale"].values()) for p in projects
-                                           if isinstance(p, dict) and isinstance(p.get("stale"), dict)),
-                 "total_deleted_points": sum(int(p.get("deleted_points") or 0) for p in projects if isinstance(p, dict))}
+    return 200, {
+        "status": "ok",
+        "dry_run": bool(result.get("dry_run", dry_run)),
+        "projects": projects,
+        "total_stale_points": sum(
+            sum(p["stale"].values()) for p in projects if isinstance(p, dict) and isinstance(p.get("stale"), dict)
+        ),
+        "total_deleted_points": sum(int(p.get("deleted_points") or 0) for p in projects if isinstance(p, dict)),
+    }
+
 
 def _delete_project(body: dict) -> tuple[int, dict]:
+    global _cache_epoch
     pid, wt, confirm = body.get("project_id"), body.get("worktree_id"), body.get("confirm")
     _validate_scope(pid, wt)
     if confirm != f"{pid}/{wt}":
@@ -248,34 +308,58 @@ def _delete_project(body: dict) -> tuple[int, dict]:
             svc_json(CODE_INDEX_URL + "/api/v1/watchers/remove", {"project_id": pid}, token=token, timeout=10)
             watcher["removed"] = True
         except ServiceError:
-            pass  # not watched
+            pass
         try:
-            result = svc_json(CODE_INDEX_URL + "/api/v1/admin/delete_project",
-                              {"project_id": pid, "worktree_id": wt}, token=token, timeout=120)
+            result = svc_json(
+                CODE_INDEX_URL + "/api/v1/admin/delete_project",
+                {"project_id": pid, "worktree_id": wt},
+                token=token,
+                timeout=120,
+            )
         except ServiceError as e:
-            message = ("not indexed" if e.status == 404 else
-                       "indexing in progress — try again when it finishes" if e.status == 409 else e.message)
+            message = (
+                "not indexed" if e.status == 404
+                else "indexing in progress — try again when it finishes" if e.status == 409
+                else e.message
+            )
             if "timed out" in e.message.lower() or "timeout" in e.message.lower():
                 message += "; delete may still be completing on the server"
             return e.status, {"status": "error", "message": message, "watcher": watcher}
         with _cache_lock:
-            global _cache_epoch
             _cache_epoch += 1
             _cache.clear()
-        return 200, {"status": "ok", "project_id": pid, "worktree_id": wt,
-                     "service": result, "watcher": watcher}
+        return 200, {"status": "ok", "project_id": pid, "worktree_id": wt, "service": result, "watcher": watcher}
     finally:
         with _cache_lock:
             _deleting_projects.remove(pid)
 
 
+WATCH_ACTIONS = {"watch_add": "add", "watch_remove": "remove", "watch_sync": "sync", "watch_settings": "settings"}
+
+
+def _watch(action: str, body: dict) -> tuple[int, dict]:
+    global _cache_epoch
+    if action in ("add", "remove") and not (body.get("path") or body.get("project_id")):
+        raise ServiceError(400, "path or project_id required")
+    res = svc_json(
+        CODE_INDEX_URL + "/api/v1/watchers/" + action,
+        body or {},
+        token=read_token(TOKEN_REL),
+        timeout=30,
+    )
+    with _cache_lock:
+        _cache_epoch += 1
+        _cache.clear()
+    return 200, {"status": "ok", "result": res}
+
+
 def handle_post(sub: str, body: dict) -> tuple[int, dict] | None:
     if sub == "purge_stale":
-        return _purge_stale(body)
+        return _purge_stale(body or {})
     if sub == "delete_project":
-        return _delete_project(body)
+        return _delete_project(body or {})
     if sub in WATCH_ACTIONS:
-        return _watch(WATCH_ACTIONS[sub], body)
+        return _watch(WATCH_ACTIONS[sub], body or {})
     return None
 
 

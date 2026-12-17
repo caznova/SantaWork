@@ -1,18 +1,7 @@
 """Built-in Worker Memory + Knowledge Gate (SQLite WAL + CPU embeddings, zero external services).
 
 API/payload compatible with mods/claude-mod/src/services/bridgeClient.ts, dashboard/svc_memory.py
-and dashboard/svc_knowledge.py:
-  GET  /healthz
-  POST /v1/santa/remember      POST /v1/santa/recall
-  POST /api/v1/memory/search   GET  /v1/memories   DELETE /v1/admin/memories/<id>
-  POST /v1/run-tokens
-  POST /v1/knowledge/proposals GET  /v1/knowledge/queue   POST /v1/knowledge/review
-  POST /v1/knowledge/attestations   GET /v1/knowledge/stats
-
-The Knowledge Gate screens every remembered/proposed text: secrets (sk-..., ghp_..., AKIA...)
-and prompt-injection patterns are rejected; swarm-origin items that are risky or unverified are
-held for boss review; clean human/boss/chat memories are auto-approved. `supersedes` archives
-old memory ids; approved memories are embedded (CPU) into the built-in vector store.
+and dashboard/svc_knowledge.py.
 """
 from __future__ import annotations
 
@@ -23,6 +12,7 @@ import json
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +20,7 @@ from .cpu_embedder import CpuEmbedder
 from .vector_store import VectorStore
 
 MAX_TEXT = 8 * 1024
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 SECRET_RES = [re.compile(p) for p in (
     r"\bsk-[A-Za-z0-9_-]{16,}",
@@ -57,7 +48,6 @@ APPROVE_ROLES = {"boss", "admin"}
 
 
 def screen_text(text: str) -> list:
-    """Knowledge Gate screening -> violation tags (empty list = clean)."""
     tags = []
     if any(rx.search(text) for rx in SECRET_RES):
         tags.append("secret")
@@ -67,7 +57,6 @@ def screen_text(text: str) -> list:
 
 
 def _decide(origin: str, role: str, tags: list) -> tuple:
-    """(action, explanation); action in approve|hold|reject."""
     if "secret" in tags:
         return "reject", "knowledge gate: looks like a secret/token; store it in a credential manager"
     if "prompt_injection" in tags:
@@ -88,38 +77,41 @@ class BuiltinMemory:
         self.embedder = embedder or CpuEmbedder()
         self.skill_sink = skill_sink
         self.vectors = VectorStore(self.db_path)
-        self._con = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        self._con.execute("PRAGMA journal_mode=WAL")
-        self._con.executescript("""
-            CREATE TABLE IF NOT EXISTS memories (
-                id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'fact',
-                scope TEXT NOT NULL, project TEXT NOT NULL DEFAULT '',
-                origin TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
-                important INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL, superseded_by TEXT NOT NULL DEFAULT '',
-                created_at REAL NOT NULL, updated_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS proposals (
-                proposal_id TEXT PRIMARY KEY, work_ref TEXT NOT NULL DEFAULT '',
-                proposal_key TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '',
-                kind TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL DEFAULT '{}',
-                action TEXT NOT NULL DEFAULT '', explanation TEXT NOT NULL DEFAULT '',
-                note TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL DEFAULT '',
-                project TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'held', applied INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL, updated_at REAL NOT NULL);
-            CREATE UNIQUE INDEX IF NOT EXISTS proposals_ref_key ON proposals(work_ref, proposal_key);
-            CREATE TABLE IF NOT EXISTS run_tokens (
-                token TEXT PRIMARY KEY, project TEXT NOT NULL DEFAULT '',
-                role TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '',
-                permissions TEXT NOT NULL DEFAULT '[]',
-                created_at REAL NOT NULL, expires_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS attestations (
-                id TEXT PRIMARY KEY, body_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL);
-        """)
-        cols = {r[1] for r in self._con.execute("PRAGMA table_info(memories)").fetchall()}
-        if "revision" not in cols:
-            self._con.execute("ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
-        self._con.commit()
+        self._db_lock = threading.RLock()
+        self._con = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
+        with self._db_lock:
+            self._con.execute("PRAGMA journal_mode=WAL")
+            self._con.execute("PRAGMA synchronous=NORMAL")
+            self._con.executescript("""
+                CREATE TABLE IF NOT EXISTS memories (
+                    id TEXT PRIMARY KEY, text TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'fact',
+                    scope TEXT NOT NULL, project TEXT NOT NULL DEFAULT '',
+                    origin TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',
+                    important INTEGER NOT NULL DEFAULT 0, session_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL, superseded_by TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL, updated_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS proposals (
+                    proposal_id TEXT PRIMARY KEY, work_ref TEXT NOT NULL DEFAULT '',
+                    proposal_key TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT '', payload_json TEXT NOT NULL DEFAULT '{}',
+                    action TEXT NOT NULL DEFAULT '', explanation TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '', actor TEXT NOT NULL DEFAULT '',
+                    project TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'held', applied INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL, updated_at REAL NOT NULL);
+                CREATE UNIQUE INDEX IF NOT EXISTS proposals_ref_key ON proposals(work_ref, proposal_key);
+                CREATE TABLE IF NOT EXISTS run_tokens (
+                    token TEXT PRIMARY KEY, project TEXT NOT NULL DEFAULT '',
+                    role TEXT NOT NULL DEFAULT '', run_id TEXT NOT NULL DEFAULT '',
+                    permissions TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL, expires_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS attestations (
+                    id TEXT PRIMARY KEY, body_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL);
+            """)
+            cols = {r[1] for r in self._con.execute("PRAGMA table_info(memories)").fetchall()}
+            if "revision" not in cols:
+                self._con.execute("ALTER TABLE memories ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+            self._con.commit()
         self._secret = self._load_secret(central)
         from .memory_reorganizer import MemoryReorganizer
         self.reorganizer = MemoryReorganizer(self)
@@ -136,18 +128,18 @@ class BuiltinMemory:
             pass
         return key
 
-    # ------------------------------------------------------------------ helpers
-
     def _mem_row(self, row) -> dict:
         (mid, text, kind, scope, project, origin, role, important, session_id,
          status, superseded_by, created_at, updated_at) = row[:13]
-        return {"id": mid, "mem_id": mid, "revision": row[13] if len(row) > 13 else 1, "text": text, "kind": kind, "scope": scope, "project": project,
+        return {"id": mid, "mem_id": mid, "revision": row[13] if len(row) > 13 else 1,
+                "text": text, "kind": kind, "scope": scope, "project": project,
                 "origin": origin, "role": role, "important": bool(important),
                 "session_id": session_id, "status": status, "superseded_by": superseded_by,
                 "created_at": created_at, "updated_at": updated_at}
 
     def _publish(self, mem_id: str) -> None:
-        row = self._con.execute("SELECT * FROM memories WHERE id=?", (mem_id,)).fetchone()
+        with self._db_lock:
+            row = self._con.execute("SELECT * FROM memories WHERE id=?", (mem_id,)).fetchone()
         if not row:
             return
         mem = self._mem_row(row)
@@ -157,16 +149,14 @@ class BuiltinMemory:
                                                  "status", "created_at")})
 
     def _archive(self, mem_id: str, superseded_by: str) -> bool:
-        cur = self._con.execute(
-            "UPDATE memories SET status='archived', superseded_by=?, updated_at=? "
-            "WHERE id=? AND status != 'archived'", (superseded_by, time.time(), mem_id))
-        self._con.commit()
+        with self._db_lock, self._con:
+            cur = self._con.execute(
+                "UPDATE memories SET status='archived', superseded_by=?, updated_at=? "
+                "WHERE id=? AND status != 'archived'", (superseded_by, time.time(), mem_id))
         if cur.rowcount:
             self.vectors.delete("memories", mem_id)
             return True
         return False
-
-    # ------------------------------------------------------------------ remember / recall
 
     def remember(self, body: dict) -> tuple:
         text = str((body or {}).get("text") or "").strip()
@@ -181,7 +171,7 @@ class BuiltinMemory:
         mem_id = "mem_" + secrets.token_hex(8)
         now = time.time()
         scope = "project" if project else "shared"
-        with self._con:
+        with self._db_lock, self._con:
             self._con.execute(
                 "INSERT INTO memories (id, text, kind, scope, project, origin, role, important,"
                 " session_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -201,21 +191,27 @@ class BuiltinMemory:
                      "superseded": superseded, "created_at": now}
 
     def _approved_rows(self, scope: str, project: str, query: str, limit: int) -> list:
-        rows = [self._mem_row(r) for r in self._con.execute(
-            "SELECT * FROM memories WHERE status='approved'").fetchall()]
+        with self._db_lock:
+            rows = [self._mem_row(r) for r in self._con.execute(
+                "SELECT * FROM memories WHERE status='approved'").fetchall()]
         if scope == "shared":
             rows = [m for m in rows if m["scope"] == "shared"]
         elif scope == "project":
-            rows = [m for m in rows if m["scope"] == "project" and m["project"] == (project or "default")]
-        else:  # all: shared + this project (or default)
+            if project:
+                rows = [m for m in rows if m["scope"] == "project" and m["project"] == project]
+            else:
+                rows = [m for m in rows if m["scope"] == "project"]
+        else:
             proj = project or "default"
             rows = [m for m in rows if m["scope"] == "shared"
-                    or (m["scope"] == "project" and m["project"] == proj)]
+                    or (m["scope"] == "project" and (not project or m["project"] == proj))]
         if query:
             q_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
+
             def lex(m):
                 t_tokens = set(re.findall(r"[a-z0-9]+", m["text"].lower()))
                 return len(q_tokens & t_tokens) / max(len(q_tokens), 1)
+
             for m in rows:
                 m["lex"] = lex(m)
             try:
@@ -225,7 +221,7 @@ class BuiltinMemory:
                     filter_fn=lambda meta: meta.get("status") == "approved"
                     and (meta.get("scope") == "shared"
                          or (meta.get("scope") == "project"
-                             and meta.get("project") == (project or "default"))))
+                             and (not project or meta.get("project") == (project or "default")))))
                 sem = {item_id: score for item_id, score, _ in hits}
             except Exception:
                 sem = {}
@@ -246,11 +242,12 @@ class BuiltinMemory:
             limit = 5
         project = str(body.get("project") or "").strip()
         rows = self._approved_rows("all", project, query, limit)
-        return 200, {"memories": [
-            {"id": m["id"], "text": m["text"], "kind": m["kind"], "scope": m["scope"],
+        items = [
+            {"id": m["id"], "mem_id": m["id"], "text": m["text"], "kind": m["kind"], "scope": m["scope"],
              "project": m["project"], "score": round(m.get("score", 0.0), 6),
              "created_at": m["created_at"], "origin": m["origin"],
-             "session_id": m["session_id"], "important": m["important"]} for m in rows]}
+             "session_id": m["session_id"], "important": m["important"]} for m in rows]
+        return 200, {"results": items, "memories": items}
 
     def search(self, body: dict) -> tuple:
         query = str((body or {}).get("query") or "").strip()
@@ -279,30 +276,32 @@ class BuiltinMemory:
             limit = 100
         rows = self._approved_rows(scope, project, q, limit)
         return 200, {"results": [
-            {"id": m["id"], "text": m["text"], "kind": m["kind"], "scope": m["scope"],
-             "project": m["project"], "created_at": m["created_at"], "status": m["status"]}
+            {"id": m["id"], "mem_id": m["id"], "text": m["text"], "kind": m["kind"], "scope": m["scope"],
+             "project": m["project"], "created_at": m["created_at"], "updated_at": m["updated_at"],
+             "source_host": m["origin"], "source_role": m["role"], "status": m["status"], "indexed": True}
             for m in rows]}
 
     def admin_delete(self, mem_id: str) -> tuple:
-        if not re.fullmatch(r"mem_[0-9a-f]{16}", mem_id or ""):
+        if not ID_RE.fullmatch(mem_id or ""):
             return 400, {"error": "bad mem_id"}
-        cur = self._con.execute("DELETE FROM memories WHERE id=?", (mem_id,))
-        self._con.commit()
+        with self._db_lock, self._con:
+            cur = self._con.execute("DELETE FROM memories WHERE id=?", (mem_id,))
         self.vectors.delete("memories", mem_id)
         return 200, {"status": "ok", "id": mem_id, "deleted": bool(cur.rowcount)}
 
     def _by_status(self, status: str) -> list:
-        return [self._mem_row(r) for r in self._con.execute(
-            "SELECT * FROM memories WHERE status=? ORDER BY updated_at DESC LIMIT 500", (status,))]
+        with self._db_lock:
+            return [self._mem_row(r) for r in self._con.execute(
+                "SELECT * FROM memories WHERE status=? ORDER BY updated_at DESC LIMIT 500", (status,))]
 
     def _export(self, query: dict) -> list:
         scope = str(query.get("scope") or "shared")
         project = str(query.get("project") or "")
         return [m for m in self._by_status("approved")
-                if m["scope"] == scope and (scope == "shared" or m["project"] == project)]
+                if m["scope"] == scope and (scope == "shared" or not project or m["project"] == project)]
 
     def _set_status(self, mem_id: str, status: str) -> tuple:
-        with self._con:
+        with self._db_lock, self._con:
             cur = self._con.execute(
                 "UPDATE memories SET status=?, revision=revision+1, updated_at=? WHERE id=?",
                 (status, time.time(), mem_id))
@@ -313,8 +312,6 @@ class BuiltinMemory:
         else:
             self.vectors.delete("memories", mem_id)
         return 200, {"status": "ok", "mem_id": mem_id, "new_status": status}
-
-    # ------------------------------------------------------------------ run tokens
 
     def mint_run_token(self, body: dict) -> tuple:
         body = body or {}
@@ -335,7 +332,7 @@ class BuiltinMemory:
                        hashlib.sha256).hexdigest()[:32]
         token = "rt_" + base64.urlsafe_b64encode(
             json.dumps(payload, sort_keys=True).encode()).decode().rstrip("=") + "." + sig
-        with self._con:
+        with self._db_lock, self._con:
             self._con.execute(
                 "INSERT OR REPLACE INTO run_tokens (token, project, role, run_id, permissions,"
                 " created_at, expires_at) VALUES (?,?,?,?,?,?,?)",
@@ -343,11 +340,10 @@ class BuiltinMemory:
         return 200, {"token": token, "project": project, "role": role, "run_id": run_id,
                      "permissions": perms, "expires_at": now + ttl}
 
-    # ------------------------------------------------------------------ knowledge gate
-
     def _apply_proposal(self, proposal_id: str) -> None:
-        row = self._con.execute("SELECT * FROM proposals WHERE proposal_id=?",
-                                (proposal_id,)).fetchone()
+        with self._db_lock:
+            row = self._con.execute("SELECT * FROM proposals WHERE proposal_id=?",
+                                    (proposal_id,)).fetchone()
         if not row or row[13]:
             return
         payload = json.loads(row[5] or "{}")
@@ -360,7 +356,7 @@ class BuiltinMemory:
                 project = str(payload.get("project") or row[10] or "")
                 now = time.time()
                 mem_id = "mem_" + secrets.token_hex(8)
-                with self._con:
+                with self._db_lock, self._con:
                     self._con.execute(
                         "INSERT INTO memories (id, text, kind, scope, project, origin, role,"
                         " important, session_id, status, created_at, updated_at)"
@@ -373,12 +369,12 @@ class BuiltinMemory:
                          "approved", now, now))
                 self._publish(mem_id)
                 payload["mem_id"] = mem_id
-                self._con.execute("UPDATE proposals SET payload_json=?, updated_at=? WHERE proposal_id=?",
-                                  (json.dumps(payload, ensure_ascii=False), now, proposal_id))
-                self._con.commit()
-        self._con.execute("UPDATE proposals SET applied=1, updated_at=? WHERE proposal_id=?",
-                          (time.time(), proposal_id))
-        self._con.commit()
+                with self._db_lock, self._con:
+                    self._con.execute("UPDATE proposals SET payload_json=?, updated_at=? WHERE proposal_id=?",
+                                      (json.dumps(payload, ensure_ascii=False), now, proposal_id))
+        with self._db_lock, self._con:
+            self._con.execute("UPDATE proposals SET applied=1, updated_at=? WHERE proposal_id=?",
+                              (time.time(), proposal_id))
 
     def propose(self, body: dict) -> tuple:
         body = body or {}
@@ -390,10 +386,11 @@ class BuiltinMemory:
         for i, prop in enumerate(body.get("proposals") or []):
             key = str(prop.get("proposal_key") or f"k{i+1}")[:64]
             payload = prop.get("payload") or {}
-            existing = self._con.execute(
-                "SELECT proposal_id, action, explanation FROM proposals WHERE work_ref=? AND proposal_key=?",
-                (ref, key)).fetchone()
-            if existing:  # idempotent replay on work_unit.ref
+            with self._db_lock:
+                existing = self._con.execute(
+                    "SELECT proposal_id, action, explanation FROM proposals WHERE work_ref=? AND proposal_key=?",
+                    (ref, key)).fetchone()
+            if existing:
                 out.append({"proposal_id": existing[0], "proposal_key": key,
                             "decision": {"action": existing[1], "explanation": existing[2]}})
                 continue
@@ -402,7 +399,7 @@ class BuiltinMemory:
             proposal_id = "kp_" + secrets.token_hex(8)
             status = {"approve": "approved", "hold": "held", "reject": "rejected"}[action]
             now = time.time()
-            with self._con:
+            with self._db_lock, self._con:
                 self._con.execute(
                     "INSERT INTO proposals (proposal_id, work_ref, proposal_key, target, kind,"
                     " payload_json, action, explanation, actor, project, run_id, status, created_at,"
@@ -432,14 +429,15 @@ class BuiltinMemory:
             limit = max(1, min(int(query.get("limit") or 50), 500))
         except (TypeError, ValueError):
             limit = 50
-        status = str(query.get("status") or "").strip()
+        status = str(query.get("status") or "held").strip()
         sql = "SELECT * FROM proposals"
         args = ()
-        if status:
+        if status and status != "all":
             sql += " WHERE status=?"
             args = (status,)
         sql += " ORDER BY created_at DESC LIMIT ?"
-        rows = self._con.execute(sql, args + (limit,)).fetchall()
+        with self._db_lock:
+            rows = self._con.execute(sql, args + (limit,)).fetchall()
         items = [self._proposal_item(r) for r in rows]
         return 200, {"items": items, "proposals": items, "total": len(items)}
 
@@ -447,14 +445,15 @@ class BuiltinMemory:
         proposal_id = str((body or {}).get("proposal_id") or "")
         verdict = str(body.get("verdict") or "")
         note = str(body.get("note") or "")[:500]
-        if not re.fullmatch(r"kp_[0-9a-f]{16}", proposal_id) or verdict not in ("approve", "reject"):
-            return 400, {"error": "proposal_id (kp_...) and verdict approve|reject required"}
-        row = self._con.execute("SELECT * FROM proposals WHERE proposal_id=?",
-                                (proposal_id,)).fetchone()
+        if not ID_RE.fullmatch(proposal_id) or verdict not in ("approve", "reject"):
+            return 400, {"error": "proposal_id and verdict approve|reject required"}
+        with self._db_lock:
+            row = self._con.execute("SELECT * FROM proposals WHERE proposal_id=?",
+                                    (proposal_id,)).fetchone()
         if not row:
             return 404, {"error": "unknown proposal_id"}
         status = "approved" if verdict == "approve" else "rejected"
-        with self._con:
+        with self._db_lock, self._con:
             self._con.execute(
                 "UPDATE proposals SET status=?, action=?, note=?, updated_at=? WHERE proposal_id=?",
                 (status, "approve" if verdict == "approve" else "reject", note, time.time(),
@@ -466,17 +465,18 @@ class BuiltinMemory:
     def attestations(self, body: dict) -> tuple:
         att_id = "att_" + secrets.token_hex(8)
         now = time.time()
-        with self._con:
+        with self._db_lock, self._con:
             self._con.execute("INSERT INTO attestations (id, body_json, created_at) VALUES (?,?,?)",
                               (att_id, json.dumps(body or {}, ensure_ascii=False), now))
         return 202, {"status": "ok", "id": att_id}
 
     def stats(self) -> tuple:
-        mem = {row[0]: row[1] for row in self._con.execute(
-            "SELECT status, COUNT(*) FROM memories GROUP BY status").fetchall()}
-        prop = {row[0]: row[1] for row in self._con.execute(
-            "SELECT status, COUNT(*) FROM proposals GROUP BY status").fetchall()}
-        att = self._con.execute("SELECT COUNT(*) FROM attestations").fetchone()[0]
+        with self._db_lock:
+            mem = {row[0]: row[1] for row in self._con.execute(
+                "SELECT status, COUNT(*) FROM memories GROUP BY status").fetchall()}
+            prop = {row[0]: row[1] for row in self._con.execute(
+                "SELECT status, COUNT(*) FROM proposals GROUP BY status").fetchall()}
+            att = self._con.execute("SELECT COUNT(*) FROM attestations").fetchone()[0]
         return 200, {"mode": "builtin-cpu",
                      "memories": {"approved": mem.get("approved", 0), "pending": mem.get("pending", 0),
                                   "rejected": mem.get("rejected", 0), "archived": mem.get("archived", 0)},
@@ -486,7 +486,13 @@ class BuiltinMemory:
                      "gate": {"rejected": mem.get("rejected", 0) + prop.get("rejected", 0),
                               "held": mem.get("pending", 0) + prop.get("held", 0)}}
 
-    # ------------------------------------------------------------------ dispatch
+    def projects_summary(self) -> list:
+        with self._db_lock:
+            rows = self._con.execute(
+                "SELECT project, COUNT(*), MAX(updated_at) FROM memories"
+                " WHERE status='approved' AND scope='project' AND project != ''"
+                " GROUP BY project ORDER BY COUNT(*) DESC, project ASC").fetchall()
+        return [{"project": r[0], "count": int(r[1]), "updated_at": r[2]} for r in rows]
 
     def handle(self, method: str, subpath: str, query: dict, body: dict) -> tuple:
         method = (method or "GET").upper()
@@ -497,10 +503,52 @@ class BuiltinMemory:
                 return 200, {"status": "ok", "mode": "builtin-cpu", "embedder": self.embedder.status()}
             if subpath == "v1/memories":
                 return self.list_memories(query or {})
+            if subpath == "v1/projects":
+                return 200, {"projects": self.projects_summary()}
             if subpath == "v1/knowledge/queue":
                 return self.queue(query or {})
             if subpath == "v1/knowledge/stats":
                 return self.stats()
+            if subpath == "v1/knowledge/shadow-report":
+                try:
+                    days = max(0.04, min(float((query or {}).get("days") or 7.0), 90.0))
+                except (TypeError, ValueError):
+                    days = 7.0
+                cutoff = time.time() - days * 86400.0
+                with self._db_lock:
+                    rows = self._con.execute(
+                        "SELECT * FROM proposals WHERE created_at >= ? ORDER BY created_at DESC LIMIT 200",
+                        (cutoff,),
+                    ).fetchall()
+                by_action: dict = {}
+                by_state: dict = {}
+                recent = []
+                for r in rows:
+                    item = self._proposal_item(r)
+                    act = item.get("action") or "pending"
+                    st = item.get("status") or "held"
+                    by_action[act] = by_action.get(act, 0) + 1
+                    by_state[st] = by_state.get(st, 0) + 1
+                    if len(recent) < 40:
+                        recent.append(item)
+                return 200, {
+                    "total": len(rows),
+                    "by_action": by_action,
+                    "by_rule": {"builtin-gate": len(rows)} if rows else {},
+                    "by_state": by_state,
+                    "tags": {},
+                    "recent": recent,
+                }
+            if subpath == "v1/knowledge/rules":
+                yaml_txt = "schema: builtin-knowledge-gate-v1\nrules:\n  - secret_detection: reject\n  - prompt_injection: reject\n  - boss_or_human_origin: auto_approve\n  - unverified_swarm_origin: queue_for_boss\n"
+                return 200, {
+                    "version": 1,
+                    "sha256": hashlib.sha256(yaml_txt.encode()).hexdigest(),
+                    "created_at": 1700000000,
+                    "source": "builtin_memory.py",
+                    "file_error": None,
+                    "yaml": yaml_txt,
+                }
             if subpath == "v1/whoami":
                 return 200, {"kind": "admin", "host_id": "builtin", "role": "admin",
                              "permissions": ["read", "write", "admin"], "allowed_projects": ["*"]}
