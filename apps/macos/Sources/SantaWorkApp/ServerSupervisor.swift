@@ -98,6 +98,27 @@ final class ServerSupervisor {
 
     // MARK: - Child management
 
+    static func enrichedPath(current: String?, home: String) -> String {
+        let preferred = [
+            "\(home)/.local/bin",
+            "\(home)/.bun/bin",
+            "\(home)/.cargo/bin",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ]
+        var seen = Set<String>()
+        var parts: [String] = []
+        for entry in preferred + (current ?? "").split(separator: ":").map(String.init) where !entry.isEmpty {
+            if seen.insert(entry).inserted { parts.append(entry) }
+        }
+        return parts.joined(separator: ":")
+    }
+
     private func launch() {
         generation += 1
         let gen = generation
@@ -109,8 +130,10 @@ final class ServerSupervisor {
         for key in ["SANTACLAUDE_ROOT", "SANTA_STUDIO_HOST", "NINEROUTER_URL", "NINEROUTER_KEY"] {
             environment.removeValue(forKey: key)
         }
+        let home = environment["HOME"] ?? NSHomeDirectory()
+        environment["PATH"] = Self.enrichedPath(current: environment["PATH"], home: home)
         if (environment["SANTAWORK_HOME"] ?? "").isEmpty {
-            environment["SANTAWORK_HOME"] = NSHomeDirectory() + "/.santawork"
+            environment["SANTAWORK_HOME"] = home + "/.santawork"
         }
         environment["SANTAWORK_PORT"] = String(port)
         environment["SANTA_DASHBOARD_PORT"] = String(port)
@@ -145,7 +168,7 @@ final class ServerSupervisor {
             restarts = 0
             state = .running
         } else if Date().timeIntervalSince(launchedAt) > Self.startupTimeout {
-            // ponytail: 30s startup deadline; make configurable if slow checkouts need more.
+            // ponytail: 35s startup deadline; make configurable if slow checkouts need more.
             generation += 1
             pendingReason = "no answer on port \(port) within \(Int(Self.startupTimeout))s"
             terminate(child)
@@ -188,7 +211,7 @@ final class ServerSupervisor {
         Self.wait(until: { !child.isRunning }, timeout: 3)
     }
 
-    static let startupTimeout: TimeInterval = 30
+    static let startupTimeout: TimeInterval = 35
 
     /// 1, 2, 4, ... capped at 30s; reset once the server is healthy.
     static func backoff(_ restarts: Int) -> TimeInterval { min(30, pow(2, Double(restarts))) }

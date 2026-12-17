@@ -55,10 +55,11 @@ final class AppConfiguration {
     var logsDirectory: URL { configURL.deletingLastPathComponent().appendingPathComponent("logs", isDirectory: true) }
     var dashboardURL: URL { effective.dashboardURL }
 
-    /// `stored` plus the `SANTAWORK_PORT` / `SANTAWORK_HOST` env overrides; what the supervisor and web view use.
+    /// `stored` plus the `SANTAWORK_PORT` / `SANTA_DASHBOARD_PORT` and `SANTAWORK_HOST` env overrides; what the supervisor and web view use.
     var effective: DesktopConfig {
         var value = stored
-        if let port = DesktopConfig.validPort(environment["SANTAWORK_PORT"].flatMap { Int($0) }) { value.port = port }
+        let rawPort = environment["SANTAWORK_PORT"] ?? environment["SANTA_DASHBOARD_PORT"]
+        if let port = DesktopConfig.validPort(rawPort.flatMap { Int($0) }) { value.port = port }
         if let host = environment["SANTAWORK_HOST"], !host.isEmpty { value.host = host }
         return value
     }
@@ -94,7 +95,10 @@ final class AppConfiguration {
     // MARK: - Resolution
 
     static func defaultConfigURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
-        homeDirectory(environment).appendingPathComponent(".santawork/desktop.json")
+        if let customHome = environment["SANTAWORK_HOME"], !customHome.isEmpty {
+            return URL(fileURLWithPath: customHome, isDirectory: true).appendingPathComponent("desktop.json")
+        }
+        return homeDirectory(environment).appendingPathComponent(".santawork/desktop.json")
     }
 
     static func homeDirectory(_ environment: [String: String]) -> URL {

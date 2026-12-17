@@ -1,10 +1,11 @@
 import AppKit
+import WebKit
 
-/// What the red button / Cmd+W does.
+/// What the red close button / Cmd+W does.
 enum CloseAction: Equatable { case hideToTray, quit }
 
 enum ClosePolicy {
-    /// The window only closes for real while the app is quitting; otherwise it hides to the tray and the server keeps running.
+    /// The window only closes for real while the app is quitting; otherwise it hides to the menu bar tray and the server keeps running.
     static func action(isQuitting: Bool) -> CloseAction { isQuitting ? .quit : .hideToTray }
 }
 
@@ -13,31 +14,45 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private let supervisor: ServerSupervisor
     private var windowController: MainWindowController!
     private var tray: TrayController!
+    private let machinesMenu = NSMenu(title: "Machines")
     private(set) var isQuitting = false
+
+    var currentTopology: MeshTopology { windowController?.currentTopology ?? .empty }
+    var currentViewedNodeId: String? { windowController?.viewedNodeId }
 
     init(configuration: AppConfiguration) {
         self.configuration = configuration
         let effective = configuration.effective
-        supervisor = ServerSupervisor(command: configuration.serverCommand ?? [], port: effective.port, host: effective.host, logDirectory: configuration.logsDirectory, autoStart: effective.autoStartServer)
+        supervisor = ServerSupervisor(
+            command: configuration.serverCommand ?? [],
+            port: effective.port,
+            host: effective.host,
+            logDirectory: configuration.logsDirectory,
+            autoStart: effective.autoStartServer
+        )
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        var resolvedIcon: NSImage?
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
             ?? configuration.repoRoot?.appendingPathComponent("apps/macos/Resources/AppIcon.icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
+            resolvedIcon = icon
         }
         buildMainMenu()
         NSApp.setActivationPolicy(.regular)
-        let controller = MainWindowController(dashboardURL: configuration.effective.dashboardURL)
+        let controller = MainWindowController(dashboardURL: configuration.effective.dashboardURL, appIcon: resolvedIcon)
         windowController = controller
         controller.window.delegate = self
         controller.onCopyConnect = { [weak self] in self?.copyConnectURL() }
+        controller.onTopologyChanged = { [weak self] _, _ in self?.rebuildMachinesMenu() }
         controller.onRetry = { [weak self] in
             guard let self else { return }
             if self.supervisor.state == .running { self.windowController.reloadPage() } else { self.supervisor.restart() }
         }
+        rebuildMachinesMenu()
         tray = TrayController(
             app: self,
             state: { [weak self] in self?.supervisor.state ?? .idle },
@@ -53,7 +68,7 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    // MARK: - Close-to-tray (Req 2)
+    // MARK: - Close-to-tray
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         switch ClosePolicy.action(isQuitting: isQuitting) {
@@ -64,6 +79,21 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         case .quit:
             return true
         }
+    }
+
+    func window(_ window: NSWindow, willUseFullScreenContentSize proposedSize: NSSize) -> NSSize {
+        if let screenSize = window.screen?.frame.size {
+            return NSSize(width: min(proposedSize.width, screenSize.width), height: min(proposedSize.height, screenSize.height))
+        }
+        return proposedSize
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        windowController?.clampFullScreenFrameIfNeeded()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        windowController?.clampFullScreenFrameIfNeeded()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -95,13 +125,18 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         NSApp.terminate(nil)
     }
 
-    // MARK: - Tray actions
+    // MARK: - Tray & Machine Switcher actions
 
-    func openInBrowser() { NSWorkspace.shared.open(configuration.effective.dashboardURL) }
+    func openInBrowser() { NSWorkspace.shared.open(windowController?.activeDashboardURL ?? configuration.effective.dashboardURL) }
 
-    func copyConnectURL() { copy("http://127.0.0.1:\(configuration.effective.port)") }
+    func copyConnectURL() { copy((windowController?.activeDashboardURL ?? configuration.effective.dashboardURL).absoluteString) }
 
     func copyRemoteURL() { copy(configuration.stored.remoteURL) }
+
+    func switchMachine(nodeId: String?) {
+        showMissionControl()
+        windowController?.switchToNode(nodeId)
+    }
 
     func configurePortAndRemote() {
         guard let updated = TrayController.askForConfiguration(configuration.stored, configPath: configuration.configURL.path) else { return }
@@ -148,17 +183,61 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             .separator(),
             item("Select All", "a", #selector(NSText.selectAll(_:))),
         ]
-        for editItem in editItems { editItem.target = nil }  // first responder: makes ⌘C/⌘V/⌘X/⌘A work in WKWebView
+        for editItem in editItems { editItem.target = nil } // first responder: makes ⌘C/⌘V/⌘X/⌘A work in WKWebView
         main.addItem(submenu("Edit", editItems))
         main.addItem(submenu("View", [
-            item("Zoom In", "+", #selector(zoomInAction)),
+            item("Zoom In", "=", #selector(zoomInAction)),
             item("Zoom Out", "-", #selector(zoomOutAction)),
             item("Actual Size", "0", #selector(actualSizeAction)),
             .separator(),
-            item("Larger Text", "+", #selector(textLargerAction), modifiers: [.command, .option]),
+            item("Larger Text", "=", #selector(textLargerAction), modifiers: [.command, .option]),
             item("Smaller Text", "-", #selector(textSmallerAction), modifiers: [.command, .option]),
+            item("Actual Text Size", "0", #selector(actualTextSizeAction), modifiers: [.command, .option]),
         ]))
+        let machinesHolder = NSMenuItem()
+        machinesHolder.submenu = machinesMenu
+        main.addItem(machinesHolder)
         NSApp.mainMenu = main
+    }
+
+    private func rebuildMachinesMenu() {
+        machinesMenu.removeAllItems()
+        let topo = currentTopology
+        let activeId = currentViewedNodeId ?? topo.selfNodeId
+        if topo.nodes.isEmpty {
+            let localItem = NSMenuItem(title: "This Mac (Local)", action: #selector(machineMenuSelected(_:)), keyEquivalent: "1")
+            localItem.keyEquivalentModifierMask = [.command, .control]
+            localItem.target = self
+            localItem.representedObject = ""
+            localItem.state = currentViewedNodeId == nil ? .on : .off
+            machinesMenu.addItem(localItem)
+        } else {
+            for (idx, node) in topo.nodes.enumerated() {
+                let key = idx < 9 ? "\(idx + 1)" : ""
+                let mItem = NSMenuItem(title: node.menuTitle, action: #selector(machineMenuSelected(_:)), keyEquivalent: key)
+                if !key.isEmpty { mItem.keyEquivalentModifierMask = [.command, .control] }
+                mItem.target = self
+                mItem.representedObject = node.isSelf ? "" : node.nodeId
+                let isCurrent = (node.isSelf && currentViewedNodeId == nil) || (!node.isSelf && node.nodeId == activeId)
+                mItem.state = isCurrent ? .on : .off
+                mItem.image = node.statusDotImage()
+                machinesMenu.addItem(mItem)
+            }
+        }
+        machinesMenu.addItem(.separator())
+        let backItem = NSMenuItem(title: "Return to This Mac", action: #selector(returnLocalAction), keyEquivalent: "0")
+        backItem.keyEquivalentModifierMask = [.command, .control]
+        backItem.target = self
+        backItem.isEnabled = currentViewedNodeId != nil
+        machinesMenu.addItem(backItem)
+
+        let meshSettings = NSMenuItem(title: "Network & Master Settings…", action: #selector(openMeshTabAction), keyEquivalent: "")
+        meshSettings.target = self
+        machinesMenu.addItem(meshSettings)
+
+        let refreshItem = NSMenuItem(title: "Refresh Machine List", action: #selector(refreshMachinesAction), keyEquivalent: "")
+        refreshItem.target = self
+        machinesMenu.addItem(refreshItem)
     }
 
     private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
@@ -184,6 +263,17 @@ final class SantaWorkAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     @objc private func actualSizeAction() { windowController?.actualSize() }
     @objc private func textLargerAction() { windowController?.textLarger() }
     @objc private func textSmallerAction() { windowController?.textSmaller() }
+    @objc private func actualTextSizeAction() { windowController?.actualTextSize() }
+    @objc private func machineMenuSelected(_ sender: NSMenuItem) {
+        let raw = (sender.representedObject as? String) ?? ""
+        switchMachine(nodeId: raw.isEmpty ? nil : raw)
+    }
+    @objc private func returnLocalAction() { switchMachine(nodeId: nil) }
+    @objc private func openMeshTabAction() {
+        showMissionControl()
+        windowController?.openMeshSettingsTab()
+    }
+    @objc private func refreshMachinesAction() { windowController?.refreshMeshRole() }
 
     private func copy(_ text: String) {
         let pasteboard = NSPasteboard.general
@@ -231,6 +321,8 @@ enum SelfTest {
         let defaultsURL = scratch.appendingPathComponent("defaults.json")
         let defaults = AppConfiguration(configURL: defaultsURL, environment: [:])
         check("config-defaults", defaults.effective == DesktopConfig(repoRoot: defaults.repoRoot?.path ?? ""), "\(defaults.effective)")
+        check("config-default-port-19898", DesktopConfig.defaultPort == 19898 && DesktopConfig.defaultHost == "127.0.0.1")
+        check("config-home-respected", AppConfiguration.defaultConfigURL(environment: ["SANTAWORK_HOME": scratch.path]).path == scratch.appendingPathComponent("desktop.json").path)
         check("config-file-created", files.fileExists(atPath: defaultsURL.path))
         let overridden = AppConfiguration(configURL: defaultsURL, environment: ["SANTAWORK_PORT": "20481", "SANTAWORK_HOST": "0.0.0.0"])
         check("config-env-overrides", overridden.effective.port == 20481 && overridden.effective.host == "0.0.0.0")
@@ -268,9 +360,78 @@ enum SelfTest {
         check("url-status", ServerSupervisor.statusURL(port: 20481).absoluteString == "http://127.0.0.1:20481/api/status")
         check("url-dashboard", overridden.dashboardURL.absoluteString == "http://127.0.0.1:20481/")
         check("backoff", ServerSupervisor.backoff(0) == 1 && ServerSupervisor.backoff(3) == 8 && ServerSupervisor.backoff(9) == 30)
+        check("enriched-path", ServerSupervisor.enrichedPath(current: "/usr/bin", home: "/Users/test").contains("/Users/test/.local/bin"))
 
         // Close-to-tray state machine (pure part).
         check("close-policy", ClosePolicy.action(isQuitting: false) == .hideToTray && ClosePolicy.action(isQuitting: true) == .quit)
+        check("webkit-text-zoom-factor", WKWebView.instancesRespond(to: NSSelectorFromString("_setTextZoomFactor:")) && Steps.step(1.0, in: Steps.text, by: 1) == 1.1 && Steps.step(1.0, in: Steps.text, by: -1) == 0.9)
+
+        // Mesh topology parsing & cross-machine dashboard URL routing.
+        let sampleMesh: [String: Any] = [
+            "node_id": "mac",
+            "node_name": "Mac",
+            "role": "peer",
+            "master_node_id": "studio",
+            "master_healthy": true,
+            "master_latency_ms": 12.4,
+            "nodes": [
+                ["node_id": "mac", "node_name": "Mac", "role": "peer", "url": "http://100.117.59.73:19898", "is_self": true, "healthy": true],
+                ["node_id": "studio", "node_name": "Mac Studio", "role": "master", "url": "http://100.123.79.42:19898", "is_self": false, "healthy": true, "latency_ms": 12.4],
+            ],
+        ]
+        let parsedTopo = MeshTopology.parse(json: sampleMesh)
+        check("mesh-topology-parse", parsedTopo.selfNodeId == "mac" && parsedTopo.nodes.count == 2 && parsedTopo.nodes[1].nodeId == "studio" && parsedTopo.nodes[1].role == .master)
+        let baseDash = URL(string: "http://127.0.0.1:19898/")!
+        let remoteDash = MeshTopology.dashboardURL(baseURL: baseDash, targetNodeId: "studio", currentHash: "#/swarm")
+        let localDash = MeshTopology.dashboardURL(baseURL: baseDash, targetNodeId: nil, currentHash: "#/swarm")
+        check("mesh-remote-url", remoteDash.absoluteString == "http://127.0.0.1:19898/mesh-node/studio/#/swarm", remoteDash.absoluteString)
+        check("mesh-local-url", localDash.absoluteString == "http://127.0.0.1:19898/#/swarm", localDash.absoluteString)
+        check("mesh-viewed-node-detect", MeshTopology.viewedNodeId(from: remoteDash, selfNodeId: "mac") == "studio" && MeshTopology.viewedNodeId(from: localDash, selfNodeId: "mac") == nil)
+
+        // Regression: switching host in Full Screen (e.g. 1470pt Retina screen or 980pt minSize) with a real 512x512 AppIcon
+        // must NEVER stretch the logo, crush the machine switcher, or force NSWindow wider than its frame.
+        let realIconURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("apps/macos/Resources/AppIcon.icns")
+        let testIcon = NSImage(contentsOf: realIconURL) ?? NSImage(size: NSSize(width: 512, height: 512))
+        let deckWC = MainWindowController(dashboardURL: baseDash, appIcon: testIcon)
+        deckWC.apply(.running)
+        deckWC.window.setFrame(NSRect(x: 0, y: 0, width: 1470, height: 956), display: false)
+        deckWC.injectTopologyForTesting(parsedTopo, viewedNodeId: nil)
+        deckWC.window.contentView?.layoutSubtreeIfNeeded()
+        if let snapDir = ProcessInfo.processInfo.environment["SANTAWORK_DECK_SNAPSHOT_DIR"] {
+            let dir = URL(fileURLWithPath: snapDir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            deckWC.renderDeckSnapshot(to: dir.appendingPathComponent("deck-1470-local.png"))
+        }
+        deckWC.injectTopologyForTesting(parsedTopo, viewedNodeId: "studio")
+        deckWC.window.contentView?.layoutSubtreeIfNeeded()
+        if let snapDir = ProcessInfo.processInfo.environment["SANTAWORK_DECK_SNAPSHOT_DIR"] {
+            deckWC.renderDeckSnapshot(to: URL(fileURLWithPath: snapDir).appendingPathComponent("deck-1470-remote.png"))
+        }
+        let w1470 = deckWC.window.frame.width
+        let logoSize = deckWC.emblemImageView.frame.size
+        let switcherSize = deckWC.nodeSwitcherFrameForTesting.size
+        let leftMaxX = deckWC.leftClusterView.frame.maxX
+        let routeMinX = deckWC.routeTrackView.frame.minX
+        let routeMaxX = deckWC.routeTrackView.frame.maxX
+        let rightMinX = deckWC.rightClusterView.frame.minX
+        let rightMaxX = deckWC.rightClusterView.frame.maxX
+        deckWC.window.setFrame(NSRect(x: 0, y: 0, width: 980, height: 620), display: false)
+        deckWC.injectTopologyForTesting(parsedTopo, viewedNodeId: "studio")
+        deckWC.window.contentView?.layoutSubtreeIfNeeded()
+        if let snapDir = ProcessInfo.processInfo.environment["SANTAWORK_DECK_SNAPSHOT_DIR"] {
+            deckWC.renderDeckSnapshot(to: URL(fileURLWithPath: snapDir).appendingPathComponent("deck-980-compact.png"))
+        }
+        let w980 = deckWC.window.frame.width
+        let logo980 = deckWC.emblemImageView.frame.size
+        let switcher980 = deckWC.nodeSwitcherFrameForTesting.size
+        check(
+            "command-deck-no-window-expansion",
+            abs(w1470 - 1470) < 0.5 && abs(w980 - 980) < 0.5
+                && abs(logoSize.width - 22) < 0.5 && abs(logoSize.height - 22) < 0.5
+                && abs(logo980.width - 22) < 0.5 && switcherSize.width >= 140 && switcher980.width >= 140
+                && leftMaxX <= routeMinX + 0.5 && routeMaxX <= rightMinX + 0.5 && rightMaxX <= 1470.5,
+            "w1470=\(w1470) w980=\(w980) logo=\(logoSize) switcher=\(switcherSize) left=\(leftMaxX) route=\(routeMinX)..\(routeMaxX) right=\(rightMinX)..\(rightMaxX)"
+        )
 
         // Supervisor lifecycle against an ephemeral port; this binary doubles as the mock server.
         guard let executable = executablePath, let port = Sockets.freePort() else {
@@ -294,7 +455,6 @@ enum SelfTest {
         check("log-captured", logText.contains("mock-server listening on :\(port)"), logText)
 
         // Close button while not quitting: hide to tray, server keeps running.
-        if ClosePolicy.action(isQuitting: false) == .hideToTray { /* window.orderOut + .accessory; the supervisor is untouched */ }
         check("close-to-tray-keeps-server", ClosePolicy.action(isQuitting: false) == .hideToTray && supervisor.state == .running && supervisor.childPID == firstPID && ServerSupervisor.isHealthy(port: port))
 
         // Crash while open: detected, restarted with backoff.
@@ -333,11 +493,11 @@ enum SelfTest {
         lazy.start()
         check("autostart-off-idle", lazy.state == .idle && lazy.childPID == nil)
 
+        try? files.removeItem(at: scratch)
         print(failures == 0 ? "self-test: OK" : "self-test: FAILED (\(failures))")
         return failures == 0 ? 0 : 1
     }
 
-    /// Checkout containing this executable, if any (bundle-walk expectation).
     private static func exeRoot() -> String? {
         var url = URL(fileURLWithPath: executablePath ?? "").deletingLastPathComponent()
         while url.path != "/" {
@@ -348,10 +508,10 @@ enum SelfTest {
     }
 }
 
-/// Tiny loopback HTTP responder standing in for dashboard/server.py during the self-test.
+/// Loopback HTTP responder standing in for `dashboard/server.py` during `--self-test`.
 enum MockServer {
     static func run(port: Int) -> Int32 {
-        usleep(400_000) // slow startup, so the supervisor really has to probe
+        usleep(400_000)
         guard let server = Sockets.listen(port: UInt16(clamping: port), address: "127.0.0.1") else { return 2 }
         FileHandle.standardOutput.write(Data("mock-server listening on :\(port)\n".utf8))
         while true {
