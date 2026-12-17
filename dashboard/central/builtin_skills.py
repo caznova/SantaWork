@@ -52,6 +52,7 @@ class BuiltinSkills:
         self.embedder = embedder or CpuEmbedder()
         self.vectors = VectorStore(self.db_path)
         self._synced_sig: tuple[str, int] | None = None
+        self._reindex_lock = threading.Lock()
         self._db_lock = threading.RLock()
         self._con = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         with self._db_lock:
@@ -71,27 +72,39 @@ class BuiltinSkills:
 
     def _ensure_vectors_current(self) -> None:
         sig_fn = getattr(self.embedder, "signature", None)
+        with self._db_lock:
+            skill_cnt = int(self._con.execute("SELECT COUNT(*) FROM skills").fetchone()[0])
+        vec_cnt = self.vectors.count("skills")
         cur_sig = self.vectors.collection_signature("skills")
-        if cur_sig is None:
+        if cur_sig is None and skill_cnt == 0:
             return
         self.embedder.ensure_loaded()
         target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
-        if self._synced_sig == target_sig and cur_sig == target_sig:
+        if self._synced_sig == target_sig and cur_sig == target_sig and (skill_cnt == 0 or vec_cnt > 0):
             return
-        with self._db_lock:
-            if cur_sig != target_sig:
+        with self._reindex_lock:
+            cur_sig = self.vectors.collection_signature("skills")
+            vec_cnt = self.vectors.count("skills")
+            if cur_sig == target_sig and (skill_cnt == 0 or vec_cnt > 0):
+                self._synced_sig = target_sig
+                return
+            with self._db_lock:
                 rows = self._con.execute("SELECT id, name, description, skill_md FROM skills").fetchall()
+            # Compute ONNX embeddings OUTSIDE _db_lock, then swap atomically.
+            items = []
+            if rows:
+                texts = [f"{r[1]}\n{r[2]}\n{r[3][:2000]}" for r in rows]
+                vecs = self.embedder.embed(texts, kind="passage")
+                items = [
+                    (r[0], vec, {"id": r[0], "name": r[1], "description": r[2]})
+                    for r, vec in zip(rows, vecs)
+                ]
+            with self._db_lock:
                 self.vectors.clear_collection("skills")
-                if rows:
-                    texts = [f"{r[1]}\n{r[2]}\n{r[3][:2000]}" for r in rows]
-                    vecs = self.embedder.embed(texts, kind="passage")
-                    items = [
-                        (r[0], vec, {"id": r[0], "name": r[1], "description": r[2]})
-                        for r, vec in zip(rows, vecs)
-                    ]
+                if items:
                     self.vectors.upsert_many("skills", items)
-            self.vectors.set_collection_signature("skills", *target_sig)
-            self._synced_sig = target_sig
+                self.vectors.set_collection_signature("skills", *target_sig)
+                self._synced_sig = target_sig
 
     def learn(self, payload: dict) -> tuple:
         self._ensure_vectors_current()

@@ -114,6 +114,7 @@ class BuiltinMemory:
             self._con.commit()
         self._secret = self._load_secret(central)
         self._synced_sig: tuple[str, int] | None = None
+        self._reindex_lock = threading.Lock()
         from .memory_reorganizer import MemoryReorganizer
         self.reorganizer = MemoryReorganizer(self)
 
@@ -140,28 +141,41 @@ class BuiltinMemory:
 
     def _ensure_vectors_current(self) -> None:
         sig_fn = getattr(self.embedder, "signature", None)
+        with self._db_lock:
+            approved_cnt = int(self._con.execute(
+                "SELECT COUNT(*) FROM memories WHERE status='approved'").fetchone()[0])
+        vec_cnt = self.vectors.count("memories")
         cur_sig = self.vectors.collection_signature("memories")
-        if cur_sig is None:
+        if cur_sig is None and approved_cnt == 0:
             return
         self.embedder.ensure_loaded()
         target_sig = sig_fn() if callable(sig_fn) else (self.embedder.model_id, int(self.embedder.dim))
-        if self._synced_sig == target_sig and cur_sig == target_sig:
+        if self._synced_sig == target_sig and cur_sig == target_sig and (approved_cnt == 0 or vec_cnt > 0):
             return
-        with self._db_lock:
-            if cur_sig != target_sig:
+        with self._reindex_lock:
+            cur_sig = self.vectors.collection_signature("memories")
+            vec_cnt = self.vectors.count("memories")
+            if cur_sig == target_sig and (approved_cnt == 0 or vec_cnt > 0):
+                self._synced_sig = target_sig
+                return
+            with self._db_lock:
                 rows = [self._mem_row(r) for r in self._con.execute(
                     "SELECT * FROM memories WHERE status='approved'").fetchall()]
+            # Compute ONNX embeddings OUTSIDE _db_lock so reads never block, then swap atomically.
+            items = []
+            if rows:
+                vecs = self.embedder.embed([m["text"] for m in rows], kind="passage")
+                items = [
+                    (m["id"], vec, {k: m[k] for k in ("text", "kind", "scope", "project",
+                                                      "status", "created_at")})
+                    for m, vec in zip(rows, vecs)
+                ]
+            with self._db_lock:
                 self.vectors.clear_collection("memories")
-                if rows:
-                    vecs = self.embedder.embed([m["text"] for m in rows], kind="passage")
-                    items = [
-                        (m["id"], vec, {k: m[k] for k in ("text", "kind", "scope", "project",
-                                                          "status", "created_at")})
-                        for m, vec in zip(rows, vecs)
-                    ]
+                if items:
                     self.vectors.upsert_many("memories", items)
-            self.vectors.set_collection_signature("memories", *target_sig)
-            self._synced_sig = target_sig
+                self.vectors.set_collection_signature("memories", *target_sig)
+                self._synced_sig = target_sig
 
     def _publish(self, mem_id: str) -> None:
         self._ensure_vectors_current()
