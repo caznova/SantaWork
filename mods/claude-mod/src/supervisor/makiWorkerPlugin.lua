@@ -27,6 +27,7 @@ if not serverUrl:match('^https?://[^/]+') then
   serverUrl = 'http://127.0.0.1:' .. port
 end
 local authToken = env('SANTAWORK_AUTH_TOKEN', '')
+local attestUrl = serverUrl .. '/api/central/worker-memory/v1/knowledge/attestations'
 -- A swarm worker only ever uses its own run token; it never falls back to the boss's token file.
 local workerMemoryToken = env('SANTA_WORKER_MEMORY_TOKEN', '')
 
@@ -106,7 +107,7 @@ local function attest(cmd, text)
   if not ok_body then return end
   local headers = { ['Content-Type'] = 'application/json', ['Authorization'] = 'Bearer ' .. workerMemoryToken }
   if authToken ~= '' then headers['X-SantaWork-Token'] = authToken end
-  pcall(maki.net.request, serverUrl .. '/api/central/worker-memory/v1/knowledge/attestations', {
+  pcall(maki.net.request, attestUrl, {
     method = 'POST', headers = headers,
     body = body, timeout = 2, retry = 0,
   })

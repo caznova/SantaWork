@@ -21,9 +21,13 @@ DEFAULT_SERVER_URL = "http://127.0.0.1:19898"
 TEMP_PREFIXES = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders",
                  os.path.realpath(tempfile.gettempdir()))
 
+def is_temp_path(cur: Path) -> bool:
+    return any(cur == Path(p) or Path(p) in cur.parents for p in TEMP_PREFIXES)
+
+
 def detect_project_root(path_str: str) -> Path | None:
     cur = Path(path_str).expanduser().resolve()
-    if ".worktrees" in cur.parts or any(str(cur).startswith(p) for p in TEMP_PREFIXES):
+    if ".worktrees" in cur.parts or is_temp_path(cur):
         return None
     for d in (cur, *cur.parents):
         git = d / ".git"
@@ -36,39 +40,52 @@ def detect_project_root(path_str: str) -> Path | None:
 def normalize_project_id(name: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "_", name.lower()).strip("_") or "project"
 
-def server_url() -> str:
-    url = os.environ.get("SANTAWORK_SERVER_URL") or os.environ.get("SANTAWORK_URL")
-    if url:
-        return url.rstrip("/")
+def connection() -> dict:
     cfg = Path(__file__).resolve().parent / "mod_config.cjs"
+    mod_dir = cfg.parents[1] / "mods" / "claude-mod"
     try:
-        out = subprocess.run(["node", "-e", "const m=require(process.argv[1]);"
-                              "const c=(m.resolveModConnection||(()=>({})))();"
-                              "process.stdout.write(c.serverUrl||c.server_url||'')", str(cfg)],
-                             capture_output=True, text=True, timeout=5).stdout.strip()
-        if out.startswith(("http://", "https://")):
-            return out.rstrip("/")
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return DEFAULT_SERVER_URL
+        out = subprocess.run(["node", "-e", "const {resolveModConnection}=require(process.argv[1]);"
+                              "process.stdout.write(JSON.stringify(resolveModConnection({modDir:process.argv[2]})))",
+                              str(cfg), str(mod_dir)], capture_output=True, text=True, timeout=5, check=True)
+        return json.loads(out.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        url = (os.environ.get("SANTAWORK_SERVER_URL") or os.environ.get("SANTAWORK_URL") or "").strip()
+        port = os.environ.get("SANTAWORK_PORT") or os.environ.get("SANTA_DASHBOARD_PORT") or ""
+        if not url.startswith(("http://", "https://")):
+            url = f"http://127.0.0.1:{port}" if re.fullmatch(r"[0-9]{1,5}", port) and 1 <= int(port) <= 65535 else DEFAULT_SERVER_URL
+        return {"serverUrl": url.rstrip("/"), "authToken": os.environ.get("SANTAWORK_AUTH_TOKEN", ""), "enabled": True}
+
+def ensure_watcher(path_str: str, project_id: str | None = None) -> dict:
+    root = detect_project_root(path_str)
+    if root is None:
+        return {"ok": False, "skipped": True, "reason": "not a primary git checkout"}
+    pid = project_id or normalize_project_id(root.name)
+    if pid.startswith("task_"):
+        return {"ok": False, "skipped": True, "reason": "ephemeral task project"}
+    conn = connection()
+    if not conn["enabled"]:
+        return {"ok": False, "skipped": True, "reason": "the SantaWork connection is disabled"}
+    body = {"path": str(root), "project_id": pid}
+    try:
+        req = urllib.request.Request(conn["serverUrl"] + "/api/central/code-index/api/v1/watchers/add",
+                                     json.dumps(body).encode(), {"Content-Type": "application/json"})
+        if conn["authToken"]:
+            req.add_unredirected_header("Authorization", "Bearer " + conn["authToken"])
+        with urllib.request.urlopen(req, timeout=10) as r:
+            result = json.loads(r.read() or b"{}")
+        if isinstance(result, dict) and result.get("ok") is False:
+            return {"ok": False, **body, "error": "watcher registration rejected"}
+        return {"ok": True, **body, "result": result}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, **body, "error": str(exc)[:300]}
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Register a project with the SantaWork in-app watcher")
     parser.add_argument("--path", default=os.getcwd(), help="Any directory inside the project")
     parser.add_argument("--id", default=None, help="Explicit project identifier")
     args, _unknown = parser.parse_known_args()
-    root = detect_project_root(args.path)
-    if root is None:
-        print(json.dumps({"ok": False, "skipped": True, "reason": "not a primary git checkout"}))
-        return
-    body = {"path": str(root), "project_id": args.id or normalize_project_id(root.name)}
-    req = urllib.request.Request(server_url() + "/api/central/code-index/api/v1/watchers/add",
-                                 json.dumps(body).encode(), {"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            print(json.dumps({"ok": True, **body, "result": json.loads(r.read() or b"{}")}))
-    except Exception as exc:  # app not running: nothing to do, never fall back to launchd
-        print(json.dumps({"ok": False, **body, "error": str(exc)[:300]}))
+    print(json.dumps(ensure_watcher(args.path, args.id)))
 
 if __name__ == "__main__":
     main()

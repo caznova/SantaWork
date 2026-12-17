@@ -1,6 +1,6 @@
 import { ModelBadge, WorkerTask } from '../types';
 
-export const PROVIDERS = ['a', 'agy', 'muse'] as const;
+export const PROVIDERS = ['a', 'agy', 'muse', 'claude', 'codex'] as const;
 export const TASK_NEEDS = ['main-checkout', 'sockets', '9router', 'unity'] as const;
 const MUSE_RESTRICTED_NEEDS = ['main-checkout', 'sockets'] as const;
 

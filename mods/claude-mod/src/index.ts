@@ -5,7 +5,7 @@ import { SupervisorBridge } from './supervisor/supervisorBridge';
 import { DAGPipelineRunner } from './supervisor/dagRunner';
 import { EXCLUSIVE_KEY } from './supervisor/exclusiveLock';
 import { assignModes, jobModeConflict, modeFromArgs, parseMode, resolvePool } from './supervisor/swarmMode';
-import { isPoolEffort, PoolMode } from './supervisor/modelRouter';
+import { isPoolEffort, PoolMode, RESERVED_PROVIDER_IDS } from './supervisor/modelRouter';
 import { getAgyModels, stripEffortSuffix } from './supervisor/cliBackends';
 import { MissionControlUI } from './ui/MissionControl';
 import { SantaServicesBridge } from './services/bridgeClient';
@@ -282,7 +282,7 @@ export class SantaClaudeMod {
         `fast  (round-robin, effort ${fastEff} (set in dashboard))${off('fast')}:\n${fast || '  (empty)'}\n` +
         `pinned (random per card, skips recently failed):\n` +
         `  effort: per task (spec), default medium\n` +
-        `  jev: ${pc.jev ? 'on — TypeSafe Jev picks the job from the task title + first 500 prompt chars' : 'off'}\n` +
+        `  decision model: ${pc.jev ? 'on — configured decision model picks the job from the task title + first 500 prompt chars' : 'off'}\n` +
         `  default job: ${pc.defaultJob || 'none'}\n` +
         `  default boss: ${pc.defaultBoss || 'none'}\n` +
         (cards || '  (no cards — pinned tasks fail fast)') +
@@ -314,11 +314,13 @@ export class SantaClaudeMod {
 
     if (sub === 'index' || sub === 'init-project') {
       try {
-        const { execSync } = require('child_process');
+        const { execFileSync } = require('child_process');
         const scriptPath = path.resolve(SANTA_ROOT, 'scripts', 'ensure-project-watcher.py');
-        const out = execSync(`python3 "${scriptPath}" --path "${process.cwd()}"`, { env: childEnv(), encoding: 'utf-8' });
+        const out = execFileSync('python3', [scriptPath, '--path', process.cwd()], { env: { ...childEnv(), SANTAWORK_AUTH_TOKEN: process.env.SANTAWORK_AUTH_TOKEN }, encoding: 'utf-8' });
         const res = JSON.parse(out);
-        return `🎅 SantaClaude Code Index: Project [${res.project_id}] watcher provisioned & active via LaunchAgent (${res.launchd_label})`;
+        if (res.skipped) return `🎅 SantaWork Code Index: Skipped (${res.reason})`;
+        if (!res.ok) return `🎅 SantaWork Code Index Error: ${res.error || 'failed to register watcher'}`;
+        return `🎅 SantaWork Code Index: Project [${res.project_id}] registered with built-in watcher (${res.path})`;
       } catch (e: any) {
         return `🎅 SantaClaude Code Index Provisioning Error: ${e.message}`;
       }
@@ -330,14 +332,14 @@ export class SantaClaudeMod {
                                   pinned (random per job card, skips recently failed), default job/boss, enabled ticks and Jev on/off
   /santa rotate [fast]          - Skip the next fast model (pinned is random: nothing to rotate)
   /santa sync [--dry-run]       - Sync local/discovered skills to Central Skill Resolver (--dry-run previews without writing)
-  /santa index                  - Auto-provision Code Index watcher daemon for current project
+  /santa index                  - Register the current project with the built-in Code Index watcher
   node mods/claude-mod/dist/index.js code-index <search|symbols|refs|deps|read|status|projects|def|lsp-refs|hover|lsp-status> [--project <id>] [--worktree <id>] ...
                                 - Query the read-only Code Index; flags override env, then host identity, then cwd (default worktree: host identity or main)
   /santa run <spec.json> [--mode fast|pinned] [--parallel N] [--goal <goalId>] [--milestone <M#>]
                                 - Launch parallel worker pipeline from a spec file
                                   request: task "mode" (task "job" = pinned) > --mode > spec "mode" >
                                   default pinned (pool = fast if requested and enabled, else pinned)
-                                  pinned job: task "job" > spec "job" > default_job, or TypeSafe Jev when pinned.jev is on
+                                  pinned job: task "job" > spec "job" > default_job, or the configured decision model when pinned.jev is on
   /santa run --task "<prompt>" [--mode ...]  - Single LLM worker (quick)
   /santa cancel <pipelineId> [--task <taskId>] --reason "<text>" - Stop without relay (reason: 1–200 chars)
   node mods/claude-mod/dist/index.js wait <pipelineId> [<pipelineId> ...] [--any] [--timeout <seconds>] [--interval <ms>]
@@ -590,7 +592,7 @@ export class SantaClaudeMod {
         ...(taskModes[i].mode ? { mode: taskModes[i].mode } : {}),
         ...(t.job ? { job: t.job } : {}),
         ...(t.effort !== undefined ? { effort: String(t.effort) } : {}),
-        ...(t.model ? { modelBadge: { provider: String(t.provider || 'a'), model: stripEffortSuffix(String(t.provider || 'a'), String(t.model)), effort: isPoolEffort(t.effort) ? t.effort : 'low', backend: '9router' } } : {}),
+        ...(t.model ? { modelBadge: { provider: String(t.provider || 'a'), model: stripEffortSuffix(String(t.provider || 'a'), String(t.model)), effort: isPoolEffort(t.effort) ? t.effort : 'low', backend: RESERVED_PROVIDER_IDS.includes(String(t.provider || 'a')) ? 'direct' : 'custom' } } : {}),
       })),
     };
     if (previous) for (const task of pipeline.tasks) {
@@ -950,7 +952,7 @@ if (require.main === module) {
     const syncPromise = readSantaConfig().auto_sync_skills === true
       ? new AutoSkillLearner().syncDiscoveredSkills().catch(() => null) : null;
 
-    // Auto-provision Code Index Watcher Daemon for current project
+    // Register the current project with the built-in Code Index watcher.
     try {
       const scriptPath = path.resolve(SANTA_ROOT, 'scripts', 'ensure-project-watcher.py');
       if (fs.existsSync(scriptPath)) {
@@ -958,7 +960,7 @@ if (require.main === module) {
         const child = spawn('python3', [scriptPath, '--path', process.cwd()], {
           detached: true,
           stdio: 'ignore',
-          env: daemonEnv(),
+          env: { ...daemonEnv(), SANTAWORK_AUTH_TOKEN: process.env.SANTAWORK_AUTH_TOKEN },
         });
         child.unref();
       }

@@ -4,6 +4,7 @@
  */
 import * as http from 'node:http';
 import * as https from 'node:https';
+import { hostname } from 'node:os';
 import { authHeaders, resolveAppConnection } from './appConfig';
 
 const USAGE = 'usage: mesh status | init [--id <id>] [--name <name>] [--url <url>] | invite [--ttl <s>] [--one]'
@@ -74,7 +75,7 @@ export async function runMeshCli(args: string[], out: (line: string) => void = c
       }
       case 'join': {
         if (!str(o.master) || !str(o.token)) { out(USAGE); return 1; }
-        const r = await call('POST', '/api/mesh/join', { master_url: str(o.master), invite_token: str(o.token), node_id: str(o.id) || `node-${process.pid.toString(36)}`, node_name: str(o.name) || require('node:os').hostname(), advertise_url: str(o.url) || undefined });
+        const r = await call('POST', '/api/mesh/join', { master_url: str(o.master), invite_token: str(o.token), node_id: str(o.id) || `node-${process.pid.toString(36)}`, node_name: str(o.name) || hostname(), advertise_url: str(o.url) || undefined });
         return r.status === 200 ? (out(`joined mesh ${r.data.mesh_id} as ${r.data.role}; master ${r.data.master_node_id} @ ${r.data.master_url}`), 0) : fail(r);
       }
       case 'set-master': {

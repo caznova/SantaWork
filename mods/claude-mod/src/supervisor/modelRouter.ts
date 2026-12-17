@@ -36,7 +36,7 @@ export const MAX_JEV_JOB_NAMES = 254;
 export const PINNED_RECENT_FAILURE_TTL_MS = 10 * 60_000;
 /** custom_providers.id: a stable slug; the native CLIs' provider ids are reserved. */
 export const CUSTOM_PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-export const RESERVED_PROVIDER_IDS: readonly string[] = ['agy', 'muse', 'claude'];
+export const RESERVED_PROVIDER_IDS: readonly string[] = ['agy', 'muse', 'claude', 'codex'];
 
 interface PoolEntry extends ModelBadge {
   weight: number;
@@ -176,7 +176,7 @@ export class ModelRouter {
         warn(`skipped custom provider "${id}" (missing base_url)`);
         continue;
       }
-      this.customProviderMap.set(id, cp as CustomProviderConfig);
+      if (cp.enabled !== false) this.customProviderMap.set(id, cp as CustomProviderConfig);
     }
 
     const rawFastEffort = raw.mode_routes?.fast?.effort;
@@ -192,7 +192,7 @@ export class ModelRouter {
     // Native CLIs and configured custom providers keep their id; nothing collapses to a gateway alias.
     const toEntry = (r: any, defEffort: ModelBadge['effort']): PoolEntry => {
       const provider = typeof r?.provider === 'string' && r.provider ? r.provider : 'a';
-      const isNative = provider === 'agy' || provider === 'muse' || provider === 'claude';
+      const isNative = RESERVED_PROVIDER_IDS.includes(provider);
       const model = stripEffortSuffix(provider, String(r.model));
       return {
         provider,

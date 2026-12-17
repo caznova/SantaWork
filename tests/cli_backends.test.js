@@ -21,7 +21,7 @@ fs.mkdirSync(path.join(root, 'config'));
 const entry = (provider, model) => ({ provider, model, weight: 1 });
 const rot = [entry('agy', 'gem-denied'), entry('muse', 'spark-ok'), entry('muse', 'spark-auth'), entry('agy', 'gem-noresult'),
              entry('agy', 'gem-ok'), entry('agy', 'claude-opus-5-5-high'), entry('muse', 'spark-fail')];
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: rot } }, shared_pool: { rotation: rot }, engine_policy: { step_timeout_seconds: 60 },
 }));
 
@@ -32,7 +32,7 @@ if [ "$1" = "models" ]; then
   printf 'gem-denied-low\\tGem Denied (Low)\\n'
   printf 'gem-noresult-low\\tGem NoResult (Low)\\n'
   printf 'gem-stopped-low\\tGem Stopped (Low)\\n'
-  printf 'gem-ok-low\\tGem OK (Low)\\n'
+  printf 'gem-ok-low\\tGem OK (Low)\\ngem-ok-medium\\tGem OK (Medium)\\n'
   printf 'claude-opus-5-5-low\\tClaude Opus 5.5 (Low)\\n'
   printf 'claude-opus-5-5-high\\tClaude Opus 5.5 (High)\\n'
   printf 'gemini-4-argon-low\\tGemini 4 Argon (Low)\\n'
@@ -93,7 +93,7 @@ fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho "claude spawned for 
 
 stripInheritedEnv();
 process.env.HOME = home;
-process.env.SANTACLAUDE_ROOT = root;
+process.env.SANTAWORK_ROOT = root;
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
 const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist', 'supervisor');
@@ -103,6 +103,33 @@ const { ModelRouter } = require(path.join(DIST, 'modelRouter.js'));
 const { backendFor } = require(path.join(DIST, 'cliBackends.js'));
 
 const badge = (provider, model) => ({ provider, model, effort: 'low', backend: '9router' });
+
+test('Codex loads visible subscription models and treats only a terminal turn as complete', t => {
+  const { getCodexSubscriptionModels, CodexStreamLog, hasCodexBinary } = require(path.join(DIST, 'cliBackends.js'));
+  const codexHome = tmp('cb-codex-');
+  t.after(() => fs.rmSync(codexHome, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models: [
+    { slug: 'visible', visibility: 'list' }, { slug: 'hidden', visibility: 'hide' }, { slug: 'visible', visibility: 'list' },
+  ] }));
+  assert.deepStrictEqual(getCodexSubscriptionModels({ CODEX_HOME: codexHome }), ['visible']);
+  const fakeCodex = path.join(codexHome, 'codex');
+  fs.writeFileSync(fakeCodex, '', { mode: 0o700 });
+  assert.strictEqual(hasCodexBinary({ SANTA_CODEX_BIN: fakeCodex }), true);
+  const log = new CodexStreamLog();
+  const send = event => log.feed(`${JSON.stringify(event)}\n`);
+  send({ type: 'thread.started', thread_id: 'codex-thread' });
+  send({ type: 'item.completed', item: { type: 'agent_message', text: 'progress' } });
+  assert.strictEqual(log.finalAnswer, undefined);
+  assert.strictEqual(log.resultEvent, false);
+  send({ type: 'item.completed', item: { type: 'agent_message', text: 'finished' } });
+  send({ type: 'turn.completed' });
+  assert.strictEqual(log.sessionId, 'codex-thread');
+  assert.strictEqual(log.finalAnswer, 'finished');
+  assert.strictEqual(log.verdict.ok, true);
+  const failed = new CodexStreamLog();
+  failed.feed('{"type":"turn.failed","error":{"message":"not logged in"}}\n');
+  assert.deepStrictEqual(failed.verdict, { ok: false, auth: true, reason: 'not logged in' });
+});
 
 // Exercise the real launch builder against Muse's on-disk public catalog shape.
 test('Muse launch chooses catalog-supported ids and rejects unavailable models', t => {
@@ -154,8 +181,8 @@ test('Claude worker explicitly selects unattended permissions with a remote-like
   process.env.SANTACLAUDE_PLANS_DIR = plans;
   try {
     const launch = workerLaunch({ id: 'write-probe', prompt: 'Create Docs/server/probe.md. Do not commit.' },
-      'pipe_probe', worktree, badge('a', 'glm-5.3-flash'), '', '', null, 'run_probe');
-    assert.strictEqual(launch.command, 'claude');
+      'pipe_probe', worktree, badge('claude', 'claude-sonnet-4-6'), '', '', null, 'run_probe');
+    assert.strictEqual(path.basename(launch.command), 'claude');
     assert.ok(launch.args.includes('--print'));
     const mode = launch.args.indexOf('--permission-mode');
     assert.notStrictEqual(mode, -1, 'headless workers must explicitly choose their permission mode');
@@ -196,7 +223,7 @@ test('Claude workers receive the core-tool hint, while agy and muse do not', () 
       }
       return launch.command === 'agy' ? JSON.parse(launch.stdin).message.content : launch.stdin;
     };
-    assert.ok(promptFor(badge('a', 'glm-5.3-flash')).includes(hint), 'claude CLI prompt contains core-tool guidance');
+    assert.ok(promptFor(badge('claude', 'claude-sonnet-4-6')).includes(hint), 'claude CLI prompt contains core-tool guidance');
     assert.ok(!promptFor(badge('agy', 'gemini-4-argon')).includes(hint), 'agy prompt omits claude-specific tool guidance');
     assert.ok(!promptFor(badge('muse', 'muse-wonder-1.0')).includes(hint), 'muse prompt omits claude-specific tool guidance');
   } finally {
@@ -209,27 +236,30 @@ test('Claude workers receive the core-tool hint, while agy and muse do not', () 
 test('worker CLI args suppress native skills only where a supported switch exists', () => {
   const prompt = 'task prompt';
   const worktree = '/tmp/task-worktree';
-  assert.deepStrictEqual(backendFor(badge('a', 'glm-5.3-flash')).args(badge('a', 'glm-5.3-flash'), prompt, worktree), [
-    '--print', '--model', 'glm-5.3-flash', '--output-format', 'stream-json', '--verbose',
+  assert.deepStrictEqual(backendFor(badge('claude', 'claude-sonnet-4-6')).args(badge('claude', 'claude-sonnet-4-6'), prompt, worktree), [
+    '--print', '--model', 'claude-sonnet-4-6', '--output-format', 'stream-json', '--verbose',
     '--permission-mode', 'bypassPermissions',
-    '--settings', JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Agent|Task', hooks: [{
-      type: 'command', command: `"${process.execPath}" "${path.join(DIST, 'workerSubagents.js')}"`,
-      timeout: 5, onFailure: 'block',
-    }] }] } }),
+    '--settings', JSON.stringify({
+      env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '' },
+      hooks: { PreToolUse: [{ matcher: 'Agent|Task', hooks: [{
+        type: 'command', command: `"${process.execPath}" "${path.join(DIST, 'workerSubagents.js')}"`,
+        timeout: 5, onFailure: 'block',
+      }] }] },
+    }),
     '--disallowedTools', 'EnterWorktree,ExitWorktree,Workflow',
     '--include-partial-messages', '--disable-slash-commands',
     '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--effort', 'low',
   ]);
-  const capped = backendFor(badge('a', 'glm-5.3-flash')).args(badge('a', 'glm-5.3-flash'), prompt, worktree, 17);
+  const capped = backendFor(badge('claude', 'claude-sonnet-4-6')).args(badge('claude', 'claude-sonnet-4-6'), prompt, worktree, 17);
   assert.deepStrictEqual(capped.slice(capped.indexOf('--max-turns'), capped.indexOf('--max-turns') + 2), ['--max-turns', '17']);
   // the pool entry's effort is what the claude worker runs at; an effort claude does not know is left off
-  const astra = { provider: 'a', model: 'gpt-6-astra[1m]', effort: 'high', backend: '9router' };
+  const astra = { provider: 'claude', model: 'claude-opus-4-7', effort: 'high', backend: 'direct' };
   assert.deepStrictEqual(backendFor(astra).args(astra, prompt, worktree).slice(-2), ['--effort', 'high']);
   const minimal = { ...astra, effort: 'minimal' };
   assert.ok(!backendFor(minimal).args(minimal, prompt, worktree).includes('--effort'));
-  assert.deepStrictEqual(backendFor(badge('a', 'glm-5.3-flash')).env(badge('a', 'glm-5.3-flash')),
-    { ANTHROPIC_MODEL: 'glm-5.3-flash' });
+  assert.deepStrictEqual(backendFor(badge('claude', 'claude-sonnet-4-6')).env(badge('claude', 'claude-sonnet-4-6')),
+    { ANTHROPIC_MODEL: 'claude-sonnet-4-6', ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '' });
   assert.deepStrictEqual(backendFor(badge('agy', 'gemini-3.8-flash-low')).args(badge('agy', 'gemini-3.8-flash-low'), prompt, worktree), [
     '--print=', '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', 'gemini-3.8-flash-low',
     '--dangerously-skip-permissions', '--disable-slash-commands',
@@ -249,7 +279,7 @@ test('claude backend points a strict --mcp-config at an explicit config file; ag
   const prompt = 'task prompt';
   const worktree = '/tmp/task-worktree';
   const cfg = path.join(tmp('cb-mcpcfg-'), 'worker.json');
-  const m = badge('a', 'glm-5.3-flash');
+  const m = badge('claude', 'claude-sonnet-4-6');
   const plain = backendFor(m).args(m, prompt, worktree);
   const withCfg = backendFor(m).args(m, prompt, worktree, undefined, { mcpConfigPath: cfg });
   const i = withCfg.indexOf('--mcp-config');
@@ -276,10 +306,10 @@ test('workerLaunch forwards opts.mcpConfigPath to the claude argv only', () => {
   const { workerLaunch } = require(path.join(DIST, 'dagRunner.js'));
   const cfg = path.join(tmp('cb-mcpcfg-'), 'worker.json');
   const task = { id: 'mcp', prompt: 'do it', scope: [], dependsOn: [], status: 'pending', liveLog: [] };
-  const launch = workerLaunch(task, 'pipe_mcp', root, badge('a', 'glm-5.3-flash'), '', '', null, 'run_mcp', { mcpConfigPath: cfg });
+  const launch = workerLaunch(task, 'pipe_mcp', root, badge('claude', 'claude-sonnet-4-6'), '', '', null, 'run_mcp', { mcpConfigPath: cfg });
   assert.ok(launch.args.includes('--strict-mcp-config'));
-  assert.strictEqual(launch.args[launch.args.indexOf('--mcp-config') + 1], cfg); // OLD CODE FAILS HERE: opts key unknown
-  const plain = workerLaunch(task, 'pipe_mcp', root, badge('a', 'glm-5.3-flash'), '', '', null, 'run_mcp');
+  assert.strictEqual(launch.args[launch.args.indexOf('--mcp-config') + 1], cfg);
+  const plain = workerLaunch(task, 'pipe_mcp', root, badge('claude', 'claude-sonnet-4-6'), '', '', null, 'run_mcp');
   assert.strictEqual(plain.args[plain.args.indexOf('--mcp-config') + 1], '{"mcpServers":{}}');
   const agy = workerLaunch(task, 'pipe_mcp', root, badge('agy', 'gemini-3.8-flash'), '', '', null, 'run_mcp', { mcpConfigPath: cfg });
   assert.ok(!agy.args.includes(cfg) && !agy.args.includes('--mcp-config'), 'agy has no per-task MCP flag');
@@ -298,13 +328,13 @@ const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'u
 const repo = () => { const d = tmp('cb-repo-'); git(d, 'init', '-q'); git(d, 'commit', '-q', '--allow-empty', '-m', 'one'); return d; };
 const argv = (cli, model) => fs.readFileSync(path.join(argsDir, `${cli}-${model}.args`), 'utf8').split('\0').slice(0, -1);
 
-test('explicit gateway Claude model fails before launching a Claude worker', async () => {
-  const p = pipeline([llm('refused', 'a', 'cc/claude-opus-5-5')]);
-  assert.strictEqual(await runner().executePipeline(p, repo()), false);
-  const task = p.tasks[0];
-  assert.strictEqual(task.status, 'failed');
-  assert.match(task.liveLog.join('\n'), /cc\/claude-opus-5-5 is refused by Claude CLI via the gateway.*switch backend harness to Pi/);
-  assert.deepStrictEqual(attempts(task.liveLog.join('\n')), []);
+test('explicit gateway Claude model routes to Maki/Pi without CLI restriction', () => {
+  const router = new ModelRouter(path.join(root, 'config', 'santawork.json'), tmp('cb-gateway-claude-'));
+  assert.strictEqual(router.cliUsable('cc/claude-opus-5-5', 'a', 'maki'), true);
+  assert.strictEqual(router.cliUsable('cc/claude-opus-5-5', 'a', 'pi'), true);
+  assert.strictEqual(backendFor(badge('a', 'cc/claude-opus-5-5')).cli, 'maki');
+  assert.strictEqual(backendFor(badge('claude', 'claude-sonnet-4-6')).cli, 'claude');
+  assert.strictEqual(backendFor(badge('codex', 'gpt-5.4')).cli, 'codex');
 });
 
 test('missing Muse catalog id fails its attempt and relays without spawning it', async () => {
@@ -357,8 +387,8 @@ test('agy and muse tasks ignore task mcpServers (even an empty array) and say so
     assert.doesNotMatch(log, /🔌 MCP → claude/);
   }
   assert.ok(!argv('agy', 'gem-ok').includes('--mcp-config'));
-  assert.ok(!fs.existsSync(path.join(home, '.santaclaude', 'mcp-configs')) ||
-    fs.readdirSync(path.join(home, '.santaclaude', 'mcp-configs')).length === 0, 'no per-task claude config for agy/muse');
+  assert.ok(!fs.existsSync(path.join(home, '.santawork', 'mcp-configs')) ||
+    fs.readdirSync(path.join(home, '.santawork', 'mcp-configs')).length === 0, 'no per-task claude config for agy/muse');
 });
 
 test('agy exit 0 without the marker completes without relaying to muse', async () => {
@@ -420,7 +450,7 @@ test('agy exiting 0 with a denied permission fails the attempt and relays (here:
   assert.match(log, /🔧 bash: npm test/);
   assert.match(log, /^DONE by spark-ok$/m);
   assert.doesNotMatch(log, /workspace root|Agent delegation/); // per-run muse notices, not errors
-  assert.deepStrictEqual(t.modelBadge, { provider: 'muse', model: 'spark-ok', effort: 'low', backend: '9router' });
+  assert.deepStrictEqual(t.modelBadge, { provider: 'muse', model: 'spark-ok', effort: 'low', backend: 'direct' });
   const a = argv('muse', 'spark-ok');
   const wt = path.join(fs.realpathSync(r), '.worktrees', 'task_d');
   assert.deepStrictEqual(a.slice(0, 4), ['exec', '--json', '--model', 'spark-ok']);
@@ -460,17 +490,17 @@ test('a muse turn that ends "failed" (exit 0) is relayed, not reported as done',
   assert.strictEqual(p.tasks[0].modelBadge.model, 'spark-ok');
 });
 
-test('agy claude-* models stay in the pool as base names; the deny-list only applies to claude --print', () => {
-  const router = new ModelRouter(path.join(root, 'config', 'santaclaude.json'), tmp('cb-state-'));
+test('agy claude-* and gateway cc/claude-* models both stay usable without CLI restrictions', () => {
+  const router = new ModelRouter(path.join(root, 'config', 'santawork.json'), tmp('cb-state-'));
   assert.ok(router.pool('fast').some(m => m.provider === 'agy' && m.model === 'claude-opus-5-5'));
   assert.ok(router.cliUsable('claude-opus-5-5', 'agy'));
-  assert.ok(!router.cliUsable('claude-opus-5-5', 'a'));
-  assert.ok(!router.cliUsable('cc/claude-opus-5-5'));
+  assert.ok(router.cliUsable('claude-opus-5-5', 'a'));
+  assert.ok(router.cliUsable('cc/claude-opus-5-5'));
 });
 
 test('base model stripping on load + launch reconstruction per provider (claude --effort, agy <base>-<e>, muse <base> + --reasoning-effort)', async () => {
   const { launchModel } = require(path.join(DIST, 'cliBackends.js'));
-  const cfg = path.join(tmp('cb-named-'), 'santaclaude.json');
+  const cfg = path.join(tmp('cb-named-'), 'santawork.json');
   fs.writeFileSync(cfg, JSON.stringify({
     mode_routes: {
       fast: {
@@ -494,7 +524,7 @@ test('base model stripping on load + launch reconstruction per provider (claude 
   ]);
 
   assert.deepStrictEqual(launchModel({ provider: 'a', model: 'gpt-6-sol[1m]', effort: 'high' }),
-    { cli: 'claude', base: 'gpt-6-sol[1m]', model: 'gpt-6-sol[1m]', effort: 'high' });
+    { cli: 'maki', base: 'gpt-6-sol[1m]', model: 'gpt-6-sol[1m]', effort: 'high' });
   assert.deepStrictEqual(launchModel({ provider: 'agy', model: 'gemini-4-argon', effort: 'high' }),
     { cli: 'agy', base: 'gemini-4-argon', model: 'gemini-4-argon-high', effort: 'high' });
   assert.deepStrictEqual(launchModel({ provider: 'muse', model: 'muse-wonder-1.0', effort: 'medium' }),
@@ -502,7 +532,7 @@ test('base model stripping on load + launch reconstruction per provider (claude 
 
   const customRoot = tmp('cb-recon-root-');
   fs.mkdirSync(path.join(customRoot, 'config'));
-  fs.writeFileSync(path.join(customRoot, 'config', 'santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(customRoot, 'config', 'santawork.json'), JSON.stringify({
     mode_routes: {
       enabled: ['fast', 'pinned'],
       fast: { rotation: rot },
@@ -510,8 +540,8 @@ test('base model stripping on load + launch reconstruction per provider (claude 
     },
     engine_policy: { step_timeout_seconds: 60 },
   }));
-  const prevRoot = process.env.SANTACLAUDE_ROOT;
-  process.env.SANTACLAUDE_ROOT = customRoot;
+  const prevRoot = process.env.SANTAWORK_ROOT;
+  process.env.SANTAWORK_ROOT = customRoot;
   try {
     const r = repo();
     const pinnedTask = {
@@ -527,7 +557,7 @@ test('base model stripping on load + launch reconstruction per provider (claude 
     assert.strictEqual(p.tasks[0].modelBadge.effort, 'high');
     assert.ok(!argv('agy', 'gem-ok').includes('--effort'), 'agy takes its tier from the reconstructed <base>-<e> model id');
   } finally {
-    process.env.SANTACLAUDE_ROOT = prevRoot;
+    process.env.SANTAWORK_ROOT = prevRoot;
   }
 });
 
@@ -535,7 +565,7 @@ test('missing agy variant (stub listing lacks gemini-4-argon-high) fails that en
   const { setAgyModelsForTest } = require(path.join(DIST, 'cliBackends.js'));
   const customRoot = tmp('cb-missing-root-');
   fs.mkdirSync(path.join(customRoot, 'config'));
-  fs.writeFileSync(path.join(customRoot, 'config', 'santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(customRoot, 'config', 'santawork.json'), JSON.stringify({
     mode_routes: {
       enabled: ['pinned'],
       pinned: {
@@ -553,8 +583,8 @@ test('missing agy variant (stub listing lacks gemini-4-argon-high) fails that en
     shared_pool: { rotation: [{ provider: 'muse', model: 'spark-ok', weight: 1 }] },
     engine_policy: { step_timeout_seconds: 60 },
   }));
-  const prevRoot = process.env.SANTACLAUDE_ROOT;
-  process.env.SANTACLAUDE_ROOT = customRoot;
+  const prevRoot = process.env.SANTAWORK_ROOT;
+  process.env.SANTAWORK_ROOT = customRoot;
   // Stub listing has low/medium for gemini-4-argon and high for claude-opus-5-5, but lacks gemini-4-argon-high
   setAgyModelsForTest(['gemini-4-argon-low', 'gemini-4-argon-medium', 'claude-opus-5-5-high']);
   try {
@@ -580,7 +610,7 @@ test('missing agy variant (stub listing lacks gemini-4-argon-high) fails that en
     assert.strictEqual(opusArgs[opusArgs.indexOf('--model') + 1], 'claude-opus-5-5-high');
   } finally {
     setAgyModelsForTest(null);
-    process.env.SANTACLAUDE_ROOT = prevRoot;
+    process.env.SANTAWORK_ROOT = prevRoot;
   }
 });
 
@@ -612,11 +642,11 @@ test('/santa run spec: a task pinned to provider "agy" runs on agy and its state
     { id: 'after', prompt: 'then this', provider: 'muse', model: 'spark-ok', dependsOn: ['pinned'] },
   ] }));
   const out = spawnSync(process.execPath, [path.join(DIST, '..', 'index.js'), 'run', spec, '--foreground'], {
-    cwd: r, encoding: 'utf8', env: cleanEnv({ HOME: home, SANTACLAUDE_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
+    cwd: r, encoding: 'utf8', env: cleanEnv({ HOME: home, SANTAWORK_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
       SANTA_NO_DELEGATE: '1', SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1' }), timeout: 60000,
   });
   assert.match(out.stdout, /all tasks passed/, out.stdout + out.stderr);
-  const dir = path.join(home, '.santaclaude', 'pipelines');
+  const dir = path.join(home, '.santawork', 'pipelines');
   const states = fs.readdirSync(dir).map(f => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))).filter(s => s.name === 'mixed');
   assert.strictEqual(states.length, 1);
   const [pinned, after] = states[0].tasks;
@@ -636,7 +666,7 @@ test('full 9router provider/model ids route through the gateway verbatim; CLI-na
   const genv = { ANTHROPIC_BASE_URL: 'http://gw.test/' };
   const provider9 = model => {
     const { agentDir } = preparePiAgentDir(badge('a', model), { home: ghome, env: genv });
-    const provider = read(path.join(agentDir, 'models.json')).providers['9router'];
+    const provider = read(path.join(agentDir, 'models.json')).providers['a'];
     return provider;
   };
 
@@ -646,7 +676,7 @@ test('full 9router provider/model ids route through the gateway verbatim; CLI-na
     const l = launchModel(badge('a', model));
     assert.strictEqual(l.model, model, `launchModel keeps ${model} verbatim`);
     assert.strictEqual(l.base, model, `launchModel base keeps ${model} verbatim`);
-    assert.strictEqual(l.cli, 'claude');
+    assert.strictEqual(l.cli, 'maki');
     assert.strictEqual(stripEffortSuffix('a', model), model, `stripEffortSuffix leaves ${model} alone`);
     const provider = provider9(model);
     assert.strictEqual(provider.models[0].id, model, `gateway model id keeps ${model} verbatim`);

@@ -55,7 +55,7 @@ export interface WorkerTask {
   onUpstreamFailure?: 'cancel' | 'run';
   status: TaskStatus;
   modelBadge?: ModelBadge;
-  workerCli?: 'claude' | 'pi' | 'maki' | 'agy' | 'muse';
+  workerCli?: 'claude' | 'codex' | 'pi' | 'maki' | 'agy' | 'muse';
   worktreeDir?: string;
   /** No checkout or caches: private scratch cwd, with SANTA_REPO pointing to the main checkout. */
   worktree?: 'none';

@@ -40,6 +40,8 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional, Tuple
 from urllib.parse import urlparse
@@ -58,13 +60,17 @@ NINEROUTER_KEYCHAIN_SERVICE = "ninerouter"
 NINEROUTER_KEYCHAIN_ACCOUNT = "santawork"
 
 DEFAULT_JEV_PROVIDER = "opencode"
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
+GEMINI_MODEL = "gemini-decision-2"
 OPENCODE_ENDPOINT = "https://opencode.ai/zen/v1/systemone"
 OPENCODE_MODEL = "jev-1.13-free"
 # Per jev.provider defaults; the config's jev.endpoint / jev.model override them.
 JEV_ROUTE_DEFAULTS = {
+    "gemini": {"endpoint": GEMINI_ENDPOINT, "model": GEMINI_MODEL},
     "opencode": {"endpoint": OPENCODE_ENDPOINT, "model": OPENCODE_MODEL},
     "9router": {"endpoint": "", "model": NINEROUTER_MODEL},  # endpoint and key are discovered, see below
     "typesafe": {"endpoint": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest"},
+    "vercel": {"endpoint": "https://ai-gateway.vercel.sh/typesafe/v1/systemone", "model": "typesafe-ai/jev"},
     "custom": {"endpoint": "", "model": ""},
 }
 
@@ -94,15 +100,17 @@ def load_jev_choice(path: Optional[str] = None) -> Any:
     raise FileNotFoundError("jev_choice.py not found")
 
 
-def _normalise_ninerouter_endpoint(base_url: str) -> str:
-    base = (base_url or "").strip().rstrip("/")
-    if not base:
-        base = NINEROUTER_DEFAULT_URL
-    if base.endswith("/v1/systemone"):
-        return base
-    if base.endswith("/v1"):
-        base = base[:-3]
-    return f"{base}/v1/systemone"
+def _normalise_ninerouter_url(raw: str) -> str:
+    url = (raw or "").strip().rstrip("/") or NINEROUTER_DEFAULT_URL
+    if url.endswith("/v1/systemone"):
+        url = url[:-len("/v1/systemone")]
+    elif url.endswith("/v1"):
+        url = url[:-3]
+    return url.rstrip("/")
+
+
+def _normalise_ninerouter_endpoint(raw: str) -> str:
+    return f"{_normalise_ninerouter_url(raw)}/v1/systemone"
 
 
 def ninerouter_keychain_key(service: str = NINEROUTER_KEYCHAIN_SERVICE,
@@ -152,7 +160,7 @@ def lookup_ninerouter_base(settings_path: Optional[Path] = None) -> Tuple[str, O
             key = None
     if not key:
         key = ninerouter_keychain_key()
-    return base_url.rstrip("/") or NINEROUTER_DEFAULT_URL, key
+    return _normalise_ninerouter_url(base_url), key
 
 
 def lookup_ninerouter(settings_path: Optional[Path] = None) -> Tuple[str, Optional[str]]:
@@ -188,17 +196,34 @@ def jev_config() -> dict:
     return cfg
 
 
-def _provider_secrets() -> dict:
-    """The optional `jev` record of ~/.santawork/provider-secrets.json (providers.jev.api_key); {} otherwise."""
+def _provider_secrets(gemini: bool = False) -> dict:
+    """Prefer gemini_decision for Gemini routes, otherwise use jev in provider-secrets.json."""
     try:
         data = json.loads((_state_dir() / "provider-secrets.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
-    def record(obj: Any) -> dict:
-        return obj.get("jev") if isinstance(obj, dict) and isinstance(obj.get("jev"), dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    providers = data.get("providers")
+    for name in (("gemini_decision", "jev") if gemini else ("jev",)):
+        for records in (providers, data):
+            record = records.get(name) if isinstance(records, dict) else None
+            if isinstance(record, dict) and isinstance(record.get("api_key"), str) and record["api_key"].strip():
+                return record
+    return {}
 
-    return record(data.get("providers")) or record(data)
+
+def _is_gemini_decisions(route: str, endpoint: Optional[str]) -> bool:
+    if route == "gemini":
+        return True
+    try:
+        parsed = urlparse(endpoint or "")
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return False
+    path = (parsed.path or "").rstrip("/")
+    return (host == "googleapis.com" or host.endswith(".googleapis.com")) or path.endswith("/decisions")
 
 
 def _configured_route(jev: Any) -> Tuple[Optional[str], str, Optional[str], str, bool]:
@@ -207,17 +232,26 @@ def _configured_route(jev: Any) -> Tuple[Optional[str], str, Optional[str], str,
     fallback route itself, and `custom` without an endpoint has nothing to call: both report enabled=False."""
     cfg = jev_config()
     provider = cfg["provider"]
-    key = str(_provider_secrets().get("api_key") or "").strip() or None
     if provider == "typesafe":
         return None, "", None, provider, False
     endpoint, model = cfg["endpoint"], cfg["model"]
+    gemini = _is_gemini_decisions(provider, endpoint)
+    key = str(_provider_secrets(gemini).get("api_key") or "").strip() or None
     if provider == "9router":
         discovered = jev.lookup_ninerouter() if hasattr(jev, "lookup_ninerouter") else lookup_ninerouter()
         return (endpoint or discovered[0]), model, key or discovered[1], provider, True
     if not endpoint:
         return None, model, None, provider, False
-    host = (urlparse(endpoint).hostname or "").lower() if "//" in endpoint else ""
-    if key is None and (provider == "opencode" or host == "opencode.ai" or host.endswith(".opencode.ai")):
+    try:
+        parsed = urlparse(endpoint)
+        host = parsed.hostname or ""
+        if parsed.scheme not in ("http", "https") or not host:
+            return None, model, None, provider, False
+    except ValueError:
+        return None, model, None, provider, False
+    if not key and gemini:
+        key = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip() or None
+    elif key is None and (provider == "opencode" or host == "opencode.ai" or host.endswith(".opencode.ai")):
         key = os.environ.get("OPENCODE_API_KEY", "").strip() or "public"
     return endpoint, model, key, provider, True
 
@@ -225,6 +259,75 @@ def _configured_route(jev: Any) -> Tuple[Optional[str], str, Optional[str], str,
 def _valid_options(options: Any) -> bool:
     return (isinstance(options, dict) and bool(options)
             and all(isinstance(k, str) and k and isinstance(v, str) for k, v in options.items()))
+
+
+def _pick_gemini_once(
+    jev: Any,
+    state_text: str,
+    options: dict,
+    timeout_s: float,
+    *,
+    key: Optional[str],
+    endpoint: Optional[str],
+    model: Optional[str],
+    transport: Optional[Callable] = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Tuple[Optional[Tuple[Optional[str], Optional[float], int]], Optional[str]]:
+    if not key:
+        return None, "no_key"
+    if not endpoint:
+        return None, "jev_endpoint_missing"
+    body_obj = {
+        "model": model or GEMINI_MODEL,
+        "input": state_text[:MAX_STATE_CHARS],
+        "questions": {
+            QUESTION_ID: {
+                "type": "choice",
+                "instructions": INSTRUCTIONS,
+                "criteria": {**options, NONE_ID: NONE_CRITERION},
+            }
+        },
+    }
+    body_bytes = json.dumps(body_obj).encode("utf-8")
+    headers = {
+        "x-goog-api-key": key,
+        "Content-Type": "application/json",
+    }
+    started = clock()
+    try:
+        if transport is not None:
+            res = transport(endpoint, body_bytes, headers, timeout_s)
+        else:
+            ca_path = getattr(jev, "SYSTEM_CA_FILE", "")
+            ctx = ssl.create_default_context(cafile=ca_path if ca_path and os.path.exists(ca_path) else None) \
+                if endpoint.startswith("https://") else None
+            req = urllib.request.Request(endpoint, data=body_bytes, method="POST")
+            for name, value in headers.items():
+                req.add_unredirected_header(name, value)
+            with urllib.request.urlopen(req, timeout=timeout_s, context=ctx) as resp:
+                res = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        return None, f"http_{e.code}"
+    except TimeoutError:
+        return None, "timeout"
+    except Exception as e:
+        if hasattr(jev, "JevUnavailable") and isinstance(e, jev.JevUnavailable):
+            return None, str(e) or "jev_unavailable"
+        return None, f"transport_{type(e).__name__}"
+    ms = round((clock() - started) * 1000)
+    if not isinstance(res, dict) or not isinstance(res.get("answers"), dict):
+        return None, "malformed_response"
+    ans = res["answers"].get(QUESTION_ID)
+    if not isinstance(ans, dict) or not isinstance(ans.get("choice"), str):
+        return None, "malformed_response"
+    raw_choice = ans["choice"]
+    if raw_choice != NONE_ID and raw_choice not in options:
+        return None, "choice_outside_options"
+    probs = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else {}
+    raw_prob = probs.get(raw_choice, ans.get("confidence"))
+    prob = float(raw_prob) if isinstance(raw_prob, (int, float)) else None
+    choice = None if raw_choice == NONE_ID else raw_choice
+    return (choice, prob, ms), None
 
 
 def _pick_once(
@@ -346,23 +449,15 @@ def run(
             primary = (nr_ep, ninerouter_model, nr_k, "9router")
     else:
         endpoint, model, key, route, enabled = _configured_route(jev)
-        if not enabled and route == "custom":
+        if not enabled and route != "typesafe":
             return {"error": "jev_endpoint_missing"}
         primary = (endpoint, model, key, route) if enabled else None
     if primary is not None:
         nr_ep, model, nr_k, route = primary
-        nr_res, nr_error = _pick_once(
-            jev,
-            payload["state_text"],
-            options,
-            timeout_s,
-            key=nr_k,
-            endpoint=nr_ep,
-            model=model,
-            transport=ninerouter_transport,
-            allow_null_prob=True,
-            clock=clock,
-        )
+        picker = _pick_gemini_once if _is_gemini_decisions(route, nr_ep) else _pick_once
+        nr_res, nr_error = picker(jev, payload["state_text"], options, timeout_s, key=nr_k,
+                                  endpoint=nr_ep, model=model, transport=ninerouter_transport, clock=clock,
+                                  **({"allow_null_prob": True} if picker is _pick_once else {}))
         if nr_res is not None:
             choice, prob, ms = nr_res
             return {"job": choice, "probability": prob, "ms": ms, "route": route}

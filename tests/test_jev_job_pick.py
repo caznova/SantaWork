@@ -343,6 +343,28 @@ class ConfiguredRoute(unittest.TestCase):
                          [("https://opencode.ai/zen/v1/systemone", "jev-1.13-free", "public")])
         self.assertNotIn("fake-", json.dumps(out))
 
+    def test_configured_gemini_uses_decisions_protocol(self) -> None:
+        (self.dir / "config.json").write_text(json.dumps({"jev": {"provider": "gemini"}}))
+        (self.dir / "provider-secrets.json").write_text(
+            json.dumps({"providers": {"gemini_decision": {"api_key": KEY}}}))
+        body = {"answers": {"job": {"choice": "rca", "probabilities": {"rca": 0.94}}}}
+        with mock.patch.object(helper.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = json.dumps(body).encode()
+            out = helper.run({"state_text": STATE, "options": OPTIONS}, jev=jev, clock=lambda: 0)
+        self.assertEqual(out, {"job": "rca", "probability": 0.94, "ms": 0, "route": "gemini"})
+        req = urlopen.call_args.args[0]
+        self.assertEqual(req.full_url, helper.GEMINI_ENDPOINT)
+        self.assertEqual(req.get_header("X-goog-api-key"), KEY)
+        self.assertEqual(json.loads(req.data)["questions"]["job"]["criteria"],
+                         {**OPTIONS, helper.NONE_ID: helper.NONE_CRITERION})
+        self.assertNotIn(KEY, json.dumps(out))
+
+    def test_vercel_is_a_systemone_route(self) -> None:
+        out, calls = self.run_configured({"jev": {"provider": "vercel"}})
+        self.assertEqual(out["route"], "vercel")
+        self.assertEqual(calls[0]["model"], "typesafe-ai/jev")
+        self.assertTrue(calls[0]["endpoint"].endswith("/typesafe/v1/systemone"))
+
     def test_key_is_provider_secrets_then_env(self) -> None:
         with mock.patch.dict(os.environ, {"OPENCODE_API_KEY": " sk-from-env "}):
             _, calls = self.run_configured()

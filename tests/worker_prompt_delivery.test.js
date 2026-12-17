@@ -27,7 +27,9 @@ fs.writeFileSync(out + '.args', JSON.stringify(process.argv.slice(2)));
 fs.writeFileSync(out + '.pid', String(process.pid));
 let prompt;
 const cli = path.basename(process.argv[1]);
-const model = process.argv[process.argv.indexOf('--model') + 1];
+const mi = process.argv.indexOf('--model') !== -1 ? process.argv.indexOf('--model') : process.argv.indexOf('-m');
+const chosen = mi !== -1 ? process.argv[mi + 1] || '' : '';
+const model = cli === 'maki' ? chosen.slice(chosen.indexOf('/') + 1) : chosen;
 if (model.startsWith('early')) process.exit(37);
 if (cli === 'muse') {
   const instruction = process.argv.at(-1);
@@ -49,6 +51,11 @@ const timer = setInterval(() => {
     console.log(JSON.stringify({ type: 'agent_settled', aborted: false }));
     return;
   }
+  if (cli === 'codex') {
+    console.log(JSON.stringify({ type: 'item.completed', item: { id: 'm1', type: 'agent_message', text: 'PONG' } }));
+    console.log(JSON.stringify({ type: 'turn.completed', usage: {} }));
+    return;
+  }
   const event = cli === 'agy' ? {event: 'result', result: {status: 'SUCCESS', response: 'PONG'}}
     : cli === 'muse' ? {payload_type: 'run.terminal.completed', payload: {terminal: 'completed', text: 'PONG'}}
     : {type: 'result', subtype: 'success', is_error: false, result: 'PONG'};
@@ -57,16 +64,16 @@ const timer = setInterval(() => {
 setTimeout(() => process.exit(90), 10000).unref();
 `, { mode: 0o755 });
 
-for (const cli of ['agy', 'muse', 'pi', 'maki']) fs.copyFileSync(path.join(bin, 'claude'), path.join(bin, cli));
+for (const cli of ['agy', 'muse', 'pi', 'maki', 'codex']) fs.copyFileSync(path.join(bin, 'claude'), path.join(bin, cli));
 
-for (const cli of ['claude', 'agy', 'muse', 'pi', 'maki']) test(`${cli} prompt is byte-identical off argv and absent from live processes`, async t => {
+for (const cli of ['claude', 'codex', 'agy', 'muse', 'pi', 'maki']) test(`${cli} prompt is byte-identical off argv and absent from live processes`, async t => {
   const now = Date.now();
   t.mock.method(Date, 'now', () => now);
   for (const name of fs.readdirSync(home).filter(name => name.startsWith('capture.'))) fs.unlinkSync(path.join(home, name));
   const token = `PROMPT-TOKEN-${require('node:crypto').randomUUID()}`;
   const task = { id: 'delivery', startedAt: Date.now(), prompt: `${token}\nภาษาไทย 🦌\n-p --flag\n`, liveLog: [] };
   const gateway = ['pi', 'maki'].includes(cli) ? { defaultCli: cli } : {};
-  const model = { provider: ['agy', 'muse'].includes(cli) ? cli : 'a', model: 'stub', effort: 'low', backend: '9router' };
+  const model = { provider: ['agy', 'muse', 'claude', 'codex'].includes(cli) ? cli : 'a', model: 'stub', effort: 'low', backend: '9router' };
   const launch = workerLaunch(task, 'pipe', worktree, model, 'memory', '\nhandoff', null, 'run', gateway);
   const out = path.join(home, 'capture');
   const running = runner.runWorkerOnce(task, { pipelineId: 'pipe' }, worktree, model, '', 'memory', '\nhandoff', '',
@@ -123,7 +130,7 @@ for (const provider of ['a', 'agy', 'muse']) test(`${provider} exiting without r
     { provider, model: 'early', effort: 'low' }, '', '', '', '');
   assert.equal(result.kind, 'exit');
   assert.equal(result.code, 37);
-  assert.deepEqual(fs.readdirSync(path.join(home, '.santaclaude', 'worker-prompts')), []);
+  assert.deepEqual(fs.readdirSync(path.join(home, '.santawork', 'worker-prompts')), []);
 });
 
 test('runner startup sweeps only private prompt files older than 48 hours', t => {
@@ -152,11 +159,11 @@ for (const mode of ['task cancel', 'pipeline cancel', 'SIGTERM', 'unread stdin']
     for (const p of [privateHome, path.join(root, 'config'), bins]) fs.mkdirSync(p, { recursive: true });
     const provider = mode === 'unread stdin' ? 'a' : 'muse';
     const rotation = [{ provider, model: 'stub', weight: 1 }];
-    fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+    fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
       mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
     }));
     const ready = path.join(dir, 'ready');
-    fs.writeFileSync(path.join(bins, provider === 'a' ? 'claude' : 'muse'), `#!${process.execPath}
+    fs.writeFileSync(path.join(bins, provider === 'a' ? 'maki' : 'muse'), `#!${process.execPath}
       const fs = require('node:fs');
       const file = process.argv.at(-1).match(/instructions in (.*)\\.$/)?.[1];
       if (file) fs.readFileSync(file);
@@ -168,7 +175,7 @@ for (const mode of ['task cancel', 'pipeline cancel', 'SIGTERM', 'unread stdin']
       { id: 'worker', type: 'llm_worker', provider, model: 'stub', prompt: 'x'.repeat(2 * 1024 * 1024) },
     ] }));
     const env = cleanEnv({ HOME: privateHome, XDG_DATA_HOME: privateHome, CLAUDE_CONFIG_DIR: privateHome,
-      SANTACLAUDE_ROOT: root, PATH: `${bins}:${process.env.PATH}`, SANTA_NO_DELEGATE: '1',
+      SANTAWORK_ROOT: root, PATH: `${bins}:${process.env.PATH}`, SANTA_NO_DELEGATE: '1',
       SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1',
       CLAUDE_SESSION_ID: '', SANTA_PARENT_SESSION: '' });
     const entry = path.resolve(__dirname, '../mods/claude-mod/dist/index.js');
@@ -202,7 +209,7 @@ for (const mode of ['task cancel', 'pipeline cancel', 'SIGTERM', 'unread stdin']
     assert.equal(exit.code, mode.includes('cancel') ? 1 : 143, output);
     assert.equal(exit.signal, null);
     assert.doesNotMatch(output, /Unhandled 'error' event|Error: write EPIPE/);
-    const ledger = fs.readFileSync(path.join(privateHome, '.santaclaude/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    const ledger = fs.readFileSync(path.join(privateHome, '.santawork/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0].outcome, 'aborted');
     assert.match(ledger[0].reason, mode.includes('cancel') ? /^cancelled by cli: test$/ : /^runner shutdown: SIGTERM at/);
@@ -223,5 +230,5 @@ test('Muse prompt file is removed after watchdog termination and spawn failure',
   const missing = await runner.runWorkerOnce({ ...task, liveLog: [] }, { pipelineId: 'pipe' },
     path.join(worktree, 'missing'), model, '', '', '', '');
   assert.equal(missing.code, 127);
-  assert.deepEqual(fs.readdirSync(path.join(home, '.santaclaude', 'worker-prompts')), []);
+  assert.deepEqual(fs.readdirSync(path.join(home, '.santawork', 'worker-prompts')), []);
 });

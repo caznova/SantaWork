@@ -8,7 +8,7 @@ import { formatRecall, memoryPolicyLine, projectIdFor, RECALL_DEFAULTS, swarmEnv
 import { SantaServicesBridge } from '../services/bridgeClient';
 import { trackChild, runnerShutdown, onRunnerShutdown } from './childRegistry';
 import { appendLog, isAuthFailure, redactWorkerSecrets, short, stderrLines, TaskLogWriter, writeTaskSummary } from './workerOutput';
-import { DefaultSwarmCli, resolveEffectiveDefaultCli, preparePiAgentDir, resolvePiBinary, prepareMakiAgentDir, resolveMakiBinary, backendFor, cliFor, getAgyModels, getMuseModels, museLaunchModel, launchModel, stripEffortSuffix } from './cliBackends';
+import { DefaultSwarmCli, resolveEffectiveDefaultCli, preparePiAgentDir, resolvePiBinary, prepareMakiAgentDir, resolveMakiBinary, resolveClaudeBinary, resolveCodexBinary, backendFor, cliFor, getAgyModels, getMuseModels, museLaunchModel, launchModel, stripEffortSuffix } from './cliBackends';
 import { santaworkHome } from './configBootstrap';
 import { codeIndexQueryToken, codeIndexTarget, codeIndexWorkerEnv, codeIndexWorkerNote } from '../services/codeIndex';
 import { CliSlots } from './cliSlots';
@@ -84,6 +84,9 @@ export function workerLaunch(task: WorkerTask, pipelineId: string, worktreeDir: 
   const prompts = loadTemplate('prompts');
 
   const claudeCoreToolsHint = backend.cli === 'claude' ? `\n\n${prompts.workerDelegation}\n${prompts.workerCoreTools}` : '';
+  const codexSkillsHint = backend.cli === 'codex' && opts.skillFolderPath
+    ? `\n\n[Codex Staged Skills: Read the staged skills under ${opts.skillFolderPath}/<skill-id>/SKILL.md before running task-specific workflows.]`
+    : '';
   const { deadline } = opts.budget ?? workerBudget(task);
   const writable = task.allowCommit === true && task.worktree !== 'none' && !task.readOnly && Array.isArray(task.scope)
     && task.scope.some(item => typeof item === 'string' && item.trim());
@@ -93,7 +96,7 @@ export function workerLaunch(task: WorkerTask, pipelineId: string, worktreeDir: 
     .replace('{finish}', writable ? prompts.workerCommit : prompts.workerFinish);
   const policy = memoryPolicyLine({ origin: 'swarm' });
   const verificationNote = prompts.workerVerification ? `\n${prompts.workerVerification}` : '';
-  const context = `${task.continuationNote || ''}${task.prompt || ''}${opts.skillPrompt ? `\n\n${opts.skillPrompt}` : ''}${memoryBlock ? `\n\n${memoryBlock}` : ''}${handoffNote}${target ? codeIndexWorkerNote(target, cmd) : ''}${claudeCoreToolsHint}\n\n${prompts.workerSafety}${opts.preamble || ''}\n${policy}${budgetNote}${verificationNote}`;
+  const context = `${task.continuationNote || ''}${task.prompt || ''}${opts.skillPrompt ? `\n\n${opts.skillPrompt}` : ''}${codexSkillsHint}${memoryBlock ? `\n\n${memoryBlock}` : ''}${handoffNote}${target ? codeIndexWorkerNote(target, cmd) : ''}${claudeCoreToolsHint}\n\n${prompts.workerSafety}${opts.preamble || ''}\n${policy}${budgetNote}${verificationNote}`;
   const configuredMaxTurns = task.maxTurns ?? workerMaxTurns(process.env.SANTA_WORKER_MAX_TURNS);
   const env = { ...workerBaseEnv({ ...process.env, ...opts.buildCacheEnv, ...backend.env(model), ...swarmEnv(worktreeDir, pipelineId) }),
                 SANTA_TASK_ID: task.id,
@@ -135,7 +138,10 @@ export function workerLaunch(task: WorkerTask, pipelineId: string, worktreeDir: 
   // Claude Subscription (claude.ai login) only: never inherit a leftover 3rd-party gateway
   // from ~/.claude/settings.json env or a parent worker.
   if (backend.cli === 'claude') {
-    for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'NINEROUTER_URL', 'NINEROUTER_KEY']) delete env[key];
+    for (const key of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']) delete env[key];
+  }
+  if (backend.cli === 'codex') {
+    for (const key of ['OPENAI_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_ORG_ID', 'OPENAI_PROJECT']) delete env[key];
   }
   // A worker must never inherit a boss's code-index credentials for a repo without a watcher.
   for (const key of ['SANTA_CODE_INDEX_URL', 'SANTA_CODE_INDEX_PROJECT', 'SANTA_CODE_INDEX_WORKTREE', 'SANTA_CODE_INDEX_TOKEN']) delete env[key];
@@ -153,9 +159,12 @@ export function workerLaunch(task: WorkerTask, pipelineId: string, worktreeDir: 
     catch (err) { fs.rmSync(promptFile, { force: true }); throw err; }
     registerPrivatePrompt(promptFile);
   }
-  const command = backend.cli === 'pi' ? resolvePiBinary(env) : backend.cli === 'maki' ? resolveMakiBinary(env) : backend.command;
+  const command = backend.cli === 'pi' ? resolvePiBinary(env)
+    : backend.cli === 'maki' ? resolveMakiBinary(env)
+    : backend.cli === 'codex' ? resolveCodexBinary(env)
+    : backend.cli === 'claude' ? resolveClaudeBinary(env) : backend.command;
   return { command, args, env, promptFile,
-           stdin: backend.cli === 'claude' || backend.cli === 'pi' || backend.cli === 'maki' ? context : backend.cli === 'agy'
+           stdin: backend.cli === 'claude' || backend.cli === 'codex' || backend.cli === 'pi' || backend.cli === 'maki' ? context : backend.cli === 'agy'
              ? `${JSON.stringify({ event: 'user', message: { role: 'user', content: context } })}\n` : undefined };
 }
 
@@ -953,9 +962,6 @@ export class DAGPipelineRunner {
         appendLog(task, fallbackWarning);
         warnedMissingPi = true;
       }
-      if (pinned && attempt === 1 && model.provider === 'a' && router.cliUsable?.(model.model, model.provider, activeDefaultCli) === false) {
-        return failTask(`❌ Model ${model.model} is refused by Claude CLI via the gateway — switch backend harness to Pi or pick another model`);
-      }
       // how this attempt's model was chosen — the contract of model-attempts.jsonl (see attemptLedger.ts)
       let pick: AttemptEntry['pick'] = attempt === 1 ? (pinned ? 'pinned' : 'weighted') : 'relay';
       // a CLI at its cli_concurrency cap: a pinned first attempt waits for its slot; a pool pick moves on to the
@@ -1370,9 +1376,9 @@ export class DAGPipelineRunner {
         const options = Object.fromEntries(cfg.jobs.map(j => [j, cfg.descriptions[j] || j]));
         const r = await this.jevPick(jevStateText(task, hint), options);
         if (r.ninerouterError) {
-          appendLog(task, `jev via 9router failed (${r.ninerouterError}) -> typesafe`);
+          appendLog(task, `jev primary failed (${r.ninerouterError}) -> typesafe`);
         }
-        const route = r.route || '9router';
+        const route = r.route || 'opencode';
         if (r.error) {
           task.jevLine = `jev unavailable (${r.error}) -> job ${job ?? 'none'}`;
           task.jevMeta = { jev_fallback: r.error };

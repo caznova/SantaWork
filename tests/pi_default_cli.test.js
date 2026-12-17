@@ -21,6 +21,24 @@ const { DAGPipelineRunner } = from('supervisor/dagRunner');
 const { PROVIDERS } = from('supervisor/taskProviders');
 const { cliFor, backendFor, preparePiAgentDir, resolvePiBinary, hasPiBinary, resolveEffectiveDefaultCli } = from('supervisor/cliBackends');
 const badge = model => ({ model, provider: 'a', effort: 'low', backend: '9router' });
+
+test('local state resolves auto language and mesh master without admitting reserved or disabled providers', () => {
+  const { findCustomProvider, responseLanguage, meshMasterServicesHost } = from('supervisor/ninerouterEnv');
+  const fixture = path.join(home, 'state-fixture');
+  const state = path.join(fixture, '.santawork');
+  const env = { SANTAWORK_ROOT: fixture, SANTAWORK_CONFIG: path.join(fixture, 'missing.json') };
+  assert.equal(responseLanguage(env, fixture), 'English');
+  json(path.join(state, 'config.json'), { response_language: ' Auto ' });
+  json(path.join(state, 'mesh.json'), { role: 'peer', master_url: 'https://master.example.test:19898' });
+  json(path.join(fixture, 'config/santawork.json'), { custom_providers: ['codex', 'disabled', 'enabled'].map(id => ({
+    id, enabled: id !== 'disabled', base_url: 'https://provider.example.test',
+  })) });
+  assert.equal(responseLanguage(env, fixture), 'auto');
+  assert.equal(meshMasterServicesHost({}, fixture), 'master.example.test');
+  assert.equal(findCustomProvider('codex', { SANTAWORK_ROOT: fixture }, fixture), null);
+  assert.equal(findCustomProvider('disabled', { SANTAWORK_ROOT: fixture }, fixture), null);
+  assert.equal(findCustomProvider('enabled', { SANTAWORK_ROOT: fixture }, fixture).id, 'enabled');
+});
 const json = (file, value) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
@@ -42,31 +60,33 @@ test('origin harness detection honors overrides and falls back to the native ses
 });
 
 test('default_cli is live, local to gateway models, and safe on a host without pi', () => {
-  assert.deepEqual(PROVIDERS, ['a', 'agy', 'muse']);
+  assert.deepEqual(PROVIDERS, ['a', 'agy', 'muse', 'claude', 'codex']);
   const bridge = Object.create(SupervisorBridge.prototype);
   bridge.configPath = path.join(home, 'policy.json');
-  for (const [policy, expected] of [[{}, 'claude'], [{ default_cli: 'pi' }, 'pi'], [{ default_cli: 'other' }, 'claude']]) {
+  for (const [policy, expected] of [[{}, 'maki'], [{ default_cli: 'pi' }, 'pi'], [{ default_cli: 'maki' }, 'maki'], [{ default_cli: 'other' }, 'maki']]) {
     json(bridge.configPath, { engine_policy: policy });
     assert.equal(bridge.defaultCli(), expected);
   }
-  assert.equal(cliFor(badge('example')), 'claude');
+  assert.equal(cliFor(badge('example')), 'maki');
   for (const provider of PROVIDERS) assert.equal(backendFor({ provider }, 'pi').cli, provider === 'a' ? 'pi' : provider);
   const env = { HOME: path.join(home, 'resolver'), PATH: '' };
-  assert.deepEqual(resolveEffectiveDefaultCli('pi', env), { cli: 'claude', fallbackWarning:
-    '⚠️ default_cli is pi, but pi binary is not installed on this host; falling back to claude' });
+  const makiBin = path.join(env.HOME, '.local/bin/maki');
+  fs.mkdirSync(path.dirname(makiBin), { recursive: true }); fs.writeFileSync(makiBin, '#!/bin/sh\n', { mode: 0o700 });
+  assert.deepEqual(resolveEffectiveDefaultCli('pi', env), { cli: 'maki', fallbackWarning:
+    '⚠️ default_cli is pi, but pi binary is not installed on this host; falling back to maki' });
   const rotation = [badge('cc/claude-opus-5-5'), badge('other')];
   json(bridge.configPath, { engine_policy: { default_cli: 'pi' }, shared_pool: { rotation },
     mode_routes: { fast: { rotation }, pinned: { jobs: { review: rotation } } } });
   const { ModelRouter } = from('supervisor/modelRouter');
   const router = new ModelRouter(bridge.configPath, env.HOME, { env });
-  assert.equal(router.effectiveDefaultCliMode(), 'claude');
-  for (const mode of ['fast', 'normal', 'pinned']) {
-    assert.deepEqual(router.pool(mode, 'review').map(m => m.model), ['other']);
+  assert.equal(router.effectiveDefaultCliMode(), 'maki');
+  for (const mode of ['fast', 'pinned']) {
+    assert.deepEqual(router.pool(mode, 'review').map(m => m.model), ['cc/claude-opus-5-5', 'other']);
   }
   assert.equal(router.cliUsable('cc/claude-opus-5-5', 'a', 'pi'), true);
-  assert.equal(router.cliUsable('cc/claude-opus-5-5', 'a', 'claude'), false);
+  assert.equal(router.cliUsable('cc/claude-opus-5-5', 'a', 'maki'), true);
   const bin = path.join(env.HOME, '.local/bin/pi');
-  fs.mkdirSync(path.dirname(bin), { recursive: true }); fs.writeFileSync(bin, '#!/bin/sh\n', { mode: 0o700 });
+  fs.writeFileSync(bin, '#!/bin/sh\n', { mode: 0o700 });
   assert.equal(resolvePiBinary(env), bin);
   assert.deepEqual(resolveEffectiveDefaultCli('pi', env), { cli: 'pi' });
 });
@@ -81,8 +101,8 @@ test('private per-attempt Pi configuration selects the native protocol and never
   for (const [model, api, base, context] of [['gpt-6.2-astra[1m]', 'openai-responses', '/v1', 1000000], ['glm-5.3-flash', 'anthropic-messages', '', 200000]]) {
     const scoped = !base;
     const { agentDir, gatewayKey } = preparePiAgentDir(badge(model), { home: root, env: { NINEROUTER_URL: 'http://wrong.test' }, mcpConfigPath: scoped ? config : undefined });
-    assert.equal(path.dirname(agentDir), path.join(root, '.santaclaude/pi-workers')); dirs.add(agentDir);
-    const file = path.join(agentDir, 'models.json'); const provider = read(file).providers['9router'];
+    assert.equal(path.dirname(agentDir), path.join(root, '.santawork/pi-workers')); dirs.add(agentDir);
+    const file = path.join(agentDir, 'models.json'); const provider = read(file).providers['a'];
     assert.equal(gatewayKey, secret); assert.ok(!fs.readFileSync(file, 'utf8').includes(secret));
     assert.equal(provider.apiKey, '$SANTA_PI_GATEWAY_KEY'); assert.equal(provider.api, api);
     assert.equal(provider.baseUrl, `http://settings.test${base}`); assert.equal(provider.models[0].id, model);
@@ -146,7 +166,7 @@ test('real runner injects approved memory, worker policy, staged skills, index a
   git('init', '-q'); git('-c', 'user.email=test@localhost', '-c', 'user.name=fixture', 'commit', '-qm', 'fixture base', '--allow-empty');
   const allowed = { type: 'stdio', command: 'allowed' };
   json(path.join(repo, '.mcp.json'), { mcpServers: { allowed, excluded: { command: 'excluded' } } });
-  json(path.join(home, '.santaclaude/code-index/pi-fixture.json'), { project_id: 'pi-fixture', worktree_id: 'remote', server_url: 'http://index.test' });
+  json(path.join(home, '.santawork/code-index/pi-fixture.json'), { project_id: 'pi-fixture', worktree_id: 'remote', server_url: 'http://index.test' });
   process.env.SANTA_CODE_INDEX_TOKEN = 'test-index-token';
   json(path.join(home, '.claude/settings.json'), { enabledMcpjsonServers: ['allowed', 'excluded'], env: { ANTHROPIC_AUTH_TOKEN: 'fixture-secret' } });
   const captures = path.join(home, 'attempts.jsonl');
@@ -179,7 +199,8 @@ emit({type:'agent_settled',aborted:false});
   const bridge = {
     configPath: path.join(home, 'runner-policy.json'), defaultCli: SupervisorBridge.prototype.defaultCli,
     cliConcurrency: () => ({}), stepTimeoutSeconds: 30,
-    router: { pool: () => models, next: () => models[0], failover: (_mode, _current, tried) => models.find(m => !tried.has(m.model)) },
+    router: { pool: () => models, next: () => models[0], customProvider: () => null,
+      failover: (_mode, _current, tried) => models.find(m => !tried.has(m.model)) },
     mainRepositoryRoot: () => repo, createInstantWorktree: () => repo, releaseWorktree() {}, sendMacNotification() {},
   };
   json(bridge.configPath, { engine_policy: { default_cli: 'pi' } });
@@ -221,7 +242,7 @@ emit({type:'agent_settled',aborted:false});
       assert.deepEqual(a.args.filter((_, i) => a.args[i - 1] === '-e'), scoped ? ['builtin:mcp', extensionFile] : [extensionFile]); assert.equal(a.gateway, true); assert.equal(a.turns, '7');
       assert.equal(fs.existsSync(a.dir), false); assert.ok(!a.args.some(arg => arg.includes('Inspect fixture')));
     }
-    const log = fs.readFileSync(path.join(home, '.santaclaude/runs', pipeline.pipelineId, 'one.log'), 'utf8');
+    const log = fs.readFileSync(path.join(home, '.santawork/runs', pipeline.pipelineId, 'one.log'), 'utf8');
     assert.doesNotMatch(log, /"type":"(?:thinking_delta|text_delta)"/);
     assert.match(log, /"type":"thinking_end","content":"finished reasoning block"/);
     for (const type of ['session','message_end','tool_execution_start','tool_execution_end','agent_settled']) assert.ok(log.includes(`"type":"${type}"`));
