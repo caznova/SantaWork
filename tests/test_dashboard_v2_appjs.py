@@ -572,6 +572,28 @@ class TestShellHasNoDiffTabOrSyncButton(unittest.TestCase):
         for removed in ("syncSkills", "sync-btn", "/api/sync_skills"):
             self.assertNotIn(removed, src)
 
+    def test_santawork_shell_survives_the_santaclaude_ui_sync(self) -> None:
+        """UI syncs must keep SantaWork's brand + Proxy Pool tab and the OpenCode-default Jev (no Gemini key)."""
+        html = INDEX_HTML.read_text(encoding="utf-8")
+        self.assertIn("<title>Overview · SantaWork</title>", html)
+        self.assertIn('<span class="brand-name">SantaWork</span>', html)
+        self.assertIn('id="mesh-node-chip"', html)
+        for asset in ("tabs/proxies.js", "tabs/proxies.css", "tabs/settings.js", "tabs/pool.js"):
+            self.assertIn(asset, html)
+        static = INDEX_HTML.parent
+        for rel in ("app.js", "index.html", "tabs/settings.js", "tabs/pool.js", "tabs/providers.js",
+                    "tabs/mesh.js", "tabs/overview.js", "tabs/chat.js", "tabs/codeindex.js", "tabs/memory.js"):
+            self.assertNotRegex((static / rel).read_text(encoding="utf-8"), r"(?i)santaclaude|sclaude|[\u0e00-\u0e7f]", rel)
+        app = APP_JS.read_text(encoding="utf-8")
+        self.assertIn('tabs: ["settings", "proxies"]', app)
+        self.assertIn("messageHandlers?.santaworkClipboard", app)
+        settings = (static / "tabs" / "settings.js").read_text(encoding="utf-8")
+        for card in ("st-mod", "st-tunnel", "st-mesh-sync", "st-mods"):
+            self.assertIn(f'id="{card}"', settings)
+        self.assertRegex(settings, r'\["opencode", "OpenCode Free — jev-1\.13-free \(Default\)"\],\s*\["gemini", "Gemini Decision 2 — gemini-decision-2"\]')
+        self.assertIn('v === (jev.provider || "opencode")', settings)
+        self.assertNotRegex(settings, r'id="st-jev-key"[^>]*\svalue=')
+
 
 if __name__ == "__main__":
     unittest.main()

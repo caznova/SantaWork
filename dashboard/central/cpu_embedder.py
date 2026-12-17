@@ -1,15 +1,9 @@
 """Built-in CPU-only neural embedding engine.
 
-Runs a real ONNX transformer strictly on CPU: `CUDA_VISIBLE_DEVICES` is cleared and the
-InferenceSession is constructed with `providers=["CPUExecutionProvider"]` only (verified after
-load). Zero Ollama, zero Qdrant, zero GPU/Metal/CUDA. Default model: Xenova/multilingual-e5-small
-(384-dim, Thai/English/Code), downloaded on first use via huggingface_hub into
-`~/.santawork/models/multilingual-e5-small` (override with SANTAWORK_MODELS_DIR /
-SANTAWORK_EMBED_MODEL).
-
-Texts are embedded with asymmetric E5 prefixes ('query: ' / 'passage: '), attention-mask mean
-pooling and L2 normalization -> np.ndarray (N, dim) float32. `embed_fn` can be injected for fast
-deterministic unit tests.
+Runs a real ONNX transformer strictly on CPU with bounded intra/inter-op threads so background
+indexing never starves the main dashboard server. Default model: Xenova/multilingual-e5-small
+(384-dim, Thai/English/Code), cached under `~/.santawork/models/multilingual-e5-small`
+(override with SANTAWORK_MODELS_DIR / SANTAWORK_EMBED_MODEL).
 """
 from __future__ import annotations
 
@@ -42,8 +36,12 @@ class CpuEmbedder:
     def __init__(self, model_id: str | None = None, cache_dir: str | None = None,
                  embed_fn=None, onnx_path: str | None = None, tokenizer_path: str | None = None,
                  dim: int | None = None):
-        self.model_id = model_id or os.environ.get("SANTAWORK_EMBED_MODEL") or DEFAULT_MODEL
-        base = Path(os.environ.get("SANTAWORK_MODELS_DIR") or Path.home() / ".santawork" / "models")
+        self.model_id = (model_id or os.environ.get("SANTAWORK_EMBED_MODEL")
+                         or os.environ.get("SANTAWORK_EMBED_MODEL") or DEFAULT_MODEL)
+        home_dir = Path(os.environ.get("SANTAWORK_HOME") or (Path.home() / ".santawork"))
+        base = Path(os.environ.get("SANTAWORK_MODELS_DIR")
+                    or os.environ.get("SANTAWORK_MODELS_DIR")
+                    or (home_dir / "models"))
         self.cache_dir = Path(cache_dir) if cache_dir else base / self.model_id.split("/")[-1]
         self._embed_fn = embed_fn
         self._onnx_path = Path(onnx_path) if onnx_path else None
@@ -55,13 +53,18 @@ class CpuEmbedder:
         self._output_name = ""
         self._lock = threading.RLock()
 
-    # ------------------------------------------------------------------ loading
-
     def _download(self, *filenames: str) -> Path:
+        model_leaf = self.model_id.split("/")[-1]
+        fallback_dirs = [
+            self.cache_dir,
+            Path("/Users") / (os.environ.get("USER") or "") / ".santawork" / "models" / model_leaf,
+            Path.home() / ".santawork" / "models" / model_leaf,
+        ]
         for name in filenames:
-            local = self.cache_dir / name
-            if local.is_file():
-                return local
+            for d in fallback_dirs:
+                local = d / name
+                if local.is_file():
+                    return local
             try:
                 from huggingface_hub import hf_hub_download
                 return Path(hf_hub_download(repo_id=self.model_id, filename=name,
@@ -82,6 +85,9 @@ class CpuEmbedder:
                                                           "onnx/model.onnx")
             tok_path = self._tokenizer_path or self._download("tokenizer.json")
             sess_options = onnxruntime.SessionOptions()
+            # Cap CPU threads so background indexing never starves HTTP request handlers.
+            sess_options.intra_op_num_threads = max(1, min(2, (os.cpu_count() or 2) // 4))
+            sess_options.inter_op_num_threads = 1
             session = onnxruntime.InferenceSession(str(onnx_path), sess_options,
                                                    providers=["CPUExecutionProvider"])
             providers = session.get_providers()
@@ -92,7 +98,9 @@ class CpuEmbedder:
             out_shape = session.get_outputs()[0].shape
             if out_shape and isinstance(out_shape[-1], int):
                 self.dim = int(out_shape[-1])
-            self._tokenizer = Tokenizer.from_file(str(tok_path))
+            tok = Tokenizer.from_file(str(tok_path))
+            tok.enable_truncation(max_length=512)
+            self._tokenizer = tok
             self._session = session
 
     def unload(self) -> None:
@@ -107,36 +115,46 @@ class CpuEmbedder:
             return {"loaded": bool(loaded), "device": "cpu", "provider": "CPUExecutionProvider",
                     "model_id": self.model_id, "dim": self.dim, "cache_dir": str(self.cache_dir)}
 
-    # ------------------------------------------------------------------ embedding
-
     def embed(self, texts, kind: str = "query") -> np.ndarray:
         texts = [str(t) for t in texts]
         prefix = E5_PREFIXES["passage"] if kind == "passage" else E5_PREFIXES["query"]
         if self._embed_fn is not None:
             vecs = np.asarray(self._embed_fn([prefix + t for t in texts]), dtype=np.float32)
             return _l2_normalize(vecs)
-        self.ensure_loaded()
-        with self._lock:
-            encodings = self._tokenizer.encode_batch([prefix + t for t in texts]) \
-                if texts else self._tokenizer.encode_batch(["query: "])
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
-        max_len = max(len(e.ids) for e in encodings) or 1
-        input_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
-        attn = np.zeros((len(encodings), max_len), dtype=np.int64)
-        for row, enc in enumerate(encodings):
-            ids, mask = enc.ids, enc.attention_mask
-            if not ids:
-                attn[row, 0] = 1  # never divide by zero in the pooling below
-                continue
-            input_ids[row, :len(ids)] = ids
-            attn[row, :len(mask)] = mask
-        feed = {"input_ids": input_ids}
-        if "attention_mask" in self._input_names:
-            feed["attention_mask"] = attn
-        if "token_type_ids" in self._input_names:
-            feed["token_type_ids"] = np.zeros_like(input_ids)
-        hidden = self._session.run([self._output_name], feed)[0].astype(np.float32)
-        mask = attn.astype(np.float32)
-        pooled = (hidden * mask[..., None]).sum(axis=1) / np.maximum(mask.sum(axis=1, keepdims=True), 1e-9)
-        return _l2_normalize(pooled)
+        self.ensure_loaded()
+        out_batches = []
+        # Process in bounded mini-batches of 16 so memory and GIL hold time stay tiny.
+        for start in range(0, len(texts), 16):
+            batch = texts[start:start + 16]
+            with self._lock:
+                session = self._session
+                tokenizer = self._tokenizer
+                if session is None or tokenizer is None:
+                    self.ensure_loaded()
+                    session = self._session
+                    tokenizer = self._tokenizer
+                encodings = tokenizer.encode_batch([prefix + t for t in batch])
+                input_names = set(self._input_names)
+                output_name = self._output_name
+            max_len = min(512, max((len(e.ids) for e in encodings), default=1) or 1)
+            input_ids = np.zeros((len(encodings), max_len), dtype=np.int64)
+            attn = np.zeros((len(encodings), max_len), dtype=np.int64)
+            for row, enc in enumerate(encodings):
+                ids, mask = enc.ids[:max_len], enc.attention_mask[:max_len]
+                if not ids:
+                    attn[row, 0] = 1
+                    continue
+                input_ids[row, :len(ids)] = ids
+                attn[row, :len(mask)] = mask
+            feed = {"input_ids": input_ids}
+            if "attention_mask" in input_names:
+                feed["attention_mask"] = attn
+            if "token_type_ids" in input_names:
+                feed["token_type_ids"] = np.zeros_like(input_ids)
+            hidden = session.run([output_name], feed)[0].astype(np.float32)
+            mask = attn.astype(np.float32)
+            pooled = (hidden * mask[..., None]).sum(axis=1) / np.maximum(mask.sum(axis=1, keepdims=True), 1e-9)
+            out_batches.append(_l2_normalize(pooled))
+        return np.vstack(out_batches) if len(out_batches) > 1 else out_batches[0]

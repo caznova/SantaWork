@@ -310,6 +310,45 @@ code, pre, .mono {
   color: var(--text-2);
 }
 
+.mesh-node-chip {
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-surface);
+  max-width: 340px;
+}
+.mesh-node-chip.is-remote {
+  border-color: rgba(217, 119, 87, 0.7);
+  background: rgba(217, 119, 87, 0.14);
+  color: var(--text-1);
+}
+.mesh-node-select {
+  appearance: auto;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 210px;
+  padding: 1px 2px;
+  outline: none;
+}
+.mesh-node-back {
+  border: 1px solid rgba(217, 119, 87, 0.55);
+  background: transparent;
+  color: inherit;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.mesh-node-back:hover {
+  background: rgba(217, 119, 87, 0.22);
+}
+
 /* ── 6. Loop alert banner (only when a loop is active) ─────────────────────── */
 
 .loop-alert {
@@ -766,7 +805,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
   padding: var(--s5);
 }
 .v2-dialog-title { font-size: var(--fs-section); font-weight: 600; line-height: var(--lh-section); }
-.v2-dialog-body { margin: var(--s3) 0 var(--s5); font-size: var(--fs-table); line-height: var(--lh-table); color: var(--text-2); }
+.v2-dialog-body { margin: var(--s3) 0 var(--s5); font-size: var(--fs-table); line-height: var(--lh-table); color: var(--text-2); white-space: pre-line; }
 .v2-dialog-actions { display: flex; justify-content: flex-end; gap: var(--s2); }
 
 .v2-drawer {

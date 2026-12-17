@@ -1,6 +1,6 @@
-/* Settings tab: Mod Connect URLs, response language, remote access & auto-tunnel
- * (Tailscale Funnel / Cloudflare Tunnel), Jev decision model, Code Index watcher folders/
- * auto-add + Memory Reorganize (no Telegram, no launchd). 100% English UI. */
+/* Settings tab: Mod Connect URLs, response language, Network Config Sync, remote access & auto-tunnel
+ * (Tailscale Funnel / Cloudflare Tunnel), Jev decision model, Supported Harness Mods, Code Index watcher
+ * folders/auto-add + Memory Reorganize (no Telegram, no launchd). 100% English UI. */
 (function () {
   "use strict";
 
@@ -44,16 +44,65 @@
     return `<button type="button" class="btn sm" data-act="${act}">${esc(label || "Copy")}</button>`;
   }
 
+  const SYNC_DOMAINS = [
+    ["custom_providers", "Sync Custom Providers"],
+    ["ignore_list", "Sync Model Ignore List"],
+    ["cards", "Sync Model Cards & Pools"],
+  ];
+
+  function syncDim() {
+    const sec = root && root.querySelector("#st-mesh-sync");
+    if (!sec) return;
+    const on = sec.querySelector('[data-k="enabled"]').checked;
+    sec.querySelectorAll(".st-sync-domain").forEach((lab) => {
+      lab.classList.toggle("st-dim", !on);
+      lab.querySelector("input").disabled = !on;
+    });
+  }
+
   function render(d) {
     const m = d.mod_connect || {}, pref = d.preferences || {}, jev = d.jev || {};
     const t = d.tunnel || {}, ts = t.tailscale || {}, cf = t.cloudflare || {};
     const ra = d.remote_auth || {};
+    const ms = d.mesh_sync || {};
+    const on = (k) => ms[k] !== false;
+    const role = ms.role || "standalone";
+    const meshCaption = role === "standalone"
+      ? "Standalone — join a network in Network & Master to sync across machines"
+      : `Active (${role}) · ${ms.peer_count ?? 0} peer(s) in network`;
+    const syncDomains = SYNC_DOMAINS.map(([k, l]) =>
+      `<label class="st-toggle st-sync-domain"><input type="checkbox" data-k="${k}" ${on(k) ? "checked" : ""}> ${esc(l)}</label>`).join("");
+    const mods = Array.isArray(d.mods) ? d.mods : [];
+    const modRows = mods.map((m) => {
+      const modBadge = m.mod_installed
+        ? `<span class="st-badge ok">● Installed</span>`
+        : `<span class="st-badge idle">○ Not installed</span>`;
+      const cliBadge = m.cli_installed
+        ? `<span class="st-badge ok">Detected</span>`
+        : `<span class="st-badge warn">CLI not found</span>`;
+      return `<tr>
+        <td><strong>${esc(m.name)}</strong> <span class="caption mono">${esc(m.slash_prefix || "")}</span></td>
+        <td>${cliBadge}</td>
+        <td>${modBadge}</td>
+        <td class="mono caption" title="${esc(m.details || m.target_path)}">${esc(m.target_path)}</td>
+        <td class="st-actions">
+          <button type="button" class="btn sm ${m.mod_installed ? "" : "primary"}" data-act="mod-add" data-p="${esc(m.id)}">${m.mod_installed ? "Add / Sync Mod" : "Add Mod"}</button>
+          <button type="button" class="btn sm danger" data-act="mod-remove" data-p="${esc(m.id)}" ${m.mod_installed ? "" : "disabled"}>Remove Mod</button>
+        </td>
+      </tr>`;
+    }).join("");
     const w = d.codeindex_watcher || {}, r = d.memory_reorganize || {}, s = r.settings || {};
-    const langs = (pref.supported_languages || ["English"]).map((l) =>
-      `<option value="${esc(l)}" ${l === pref.response_language ? "selected" : ""}>${esc(l)}</option>`).join("");
-    const jevPresets = [["opencode", "OpenCode Free — jev-1.13-free (Default)"], ["typesafe", "TypeSafe Direct — jev-latest"],
+    const supported = pref.supported_languages || ["English"];
+    const curLang = pref.response_language || "English";
+    const isCustomLang = Boolean(curLang && !supported.includes(curLang));
+    const langs = supported.map((l) =>
+      `<option value="${esc(l)}" ${!isCustomLang && l === curLang ? "selected" : ""}>${esc(l)}</option>`).join("");
+    const jevPresets = [["opencode", "OpenCode Free — jev-1.13-free (Default)"], ["gemini", "Gemini Decision 2 — gemini-decision-2"],
+      ["typesafe", "TypeSafe Direct — jev-latest"],
       ["vercel", "Vercel AI Gateway — typesafe-ai/jev"], ["custom", "Custom"]].map(([v, l]) =>
       `<option value="${v}" ${v === (jev.provider || "opencode") ? "selected" : ""}>${l}</option>`).join("");
+    const keyHint = jev.has_api_key ? "•••••••• (saved)"
+      : ((jev.provider || "opencode") === "opencode" ? "public (OpenCode free tier)" : "Google / provider API key");
     const bindStatus = t.provider === "cloudflare"
       ? (cf.account_bound ? "Cloudflare account bound (cert.pem found)" : "Cloudflare account not bound yet")
       : (ts.account ? `Tailscale account: ${esc(ts.account)}` : "Tailscale account not bound yet");
@@ -78,11 +127,19 @@
       <section class="panel st-card" id="st-lang"><div class="panel-title"><span>Human Response Language</span><span class="caption">language used when talking to you</span></div>
         <div class="st-row">
           <label class="st-label"><span class="caption">Response language</span>
-            <select class="st-input" id="st-lang-sel" data-k="response_language">${langs}<option value="__custom__">Custom…</option></select></label>
-          <label class="st-label st-custom ${pref.response_language && !(pref.supported_languages || []).includes(pref.response_language) ? "" : "st-hidden"}">
-            <span class="caption">Custom language</span><input class="st-input" id="st-lang-custom" placeholder="e.g. Italian" value="${esc((pref.supported_languages || []).includes(pref.response_language) ? "" : pref.response_language || "")}"></label>
+            <select class="st-input" id="st-lang-sel" data-k="response_language">${langs}<option value="__custom__" ${isCustomLang ? "selected" : ""}>Custom…</option></select></label>
+          <label class="st-label st-custom ${isCustomLang ? "" : "st-hidden"}">
+            <span class="caption">Custom language</span><input class="st-input" id="st-lang-custom" placeholder="e.g. Italian" value="${esc(isCustomLang ? curLang : "")}"></label>
           <button type="button" class="btn primary" data-act="save-lang">Save Language</button>
         </div>
+      </section>
+      <section class="panel st-card" id="st-mesh-sync"><div class="panel-title"><span>Network Config Sync</span><span class="caption">${esc(meshCaption)}</span></div>
+        ${ms.error ? `<p class="st-err">${esc(ms.error)}</p>` : ""}
+        ${ms.last_sync_error ? `<p class="st-err">Last sync error: ${esc(ms.last_sync_error)}</p>` : ""}
+        <div class="st-row">${chk("enabled", "Enable Network Sync (all machines converge on edit)", on("enabled"))}</div>
+        <div class="st-row">${syncDomains}</div>
+        <div class="st-row"><button type="button" class="btn primary" data-act="save-mesh-sync">Save Sync Settings</button>
+          <button type="button" class="btn" data-act="mesh-sync-now">Sync Now</button></div>
       </section>
       <section class="panel st-card" id="st-tunnel"><div class="panel-title"><span>Remote Access &amp; Auto-Tunnel</span><span class="caption">Tailscale Funnel / Cloudflare Tunnel</span></div>
         ${t.last_error ? `<p class="st-err">${esc(t.last_error)}</p>` : ""}
@@ -132,13 +189,22 @@
           <label class="st-label"><span class="caption">Model ID</span>
             <input class="st-input" id="st-jev-model" placeholder="jev-1.13-free" value="${esc(jev.model || "")}"></label>
           <label class="st-label"><span class="caption">API Key (optional${jev.has_api_key ? ", one is saved" : ""})</span>
-            <input class="st-input" id="st-jev-key" type="password" placeholder="${jev.has_api_key ? "••••••••" : "public (OpenCode free tier)"}" autocomplete="off"></label>
+            <input class="st-input" id="st-jev-key" type="password" placeholder="${esc(keyHint)}" autocomplete="off"></label>
         </div>
         <div class="st-row"><button type="button" class="btn primary" data-act="jev-save">Save Jev Config</button>
           <button type="button" class="btn" data-act="jev-test">Test Jev</button></div>
         <pre class="st-out" id="st-jev-out" aria-live="polite"></pre>
       </section>
-      <section class="panel st-card" id="st-watch"><div class="panel-title"><span>Code Index Watcher</span><span class="caption">built-in folder watcher &amp; auto-add (no launchd plist)</span></div>
+      <section class="panel st-card" id="st-mods"><div class="panel-title"><span>Supported Harness Mods</span><span class="caption">add or remove SantaWork hooks, skills &amp; plugins per harness</span></div>
+        ${d.mods && d.mods.error ? `<p class="st-err">${esc(d.mods.error)}</p>` : ""}
+        <table class="st-table">
+          <thead><tr><th>Harness</th><th>CLI</th><th>Status</th><th>Target</th><th></th></tr></thead>
+          <tbody>${modRows || '<tr><td colspan="5" class="caption">No harnesses configured</td></tr>'}</tbody>
+        </table>
+        <div class="st-row"><button type="button" class="btn" data-act="cli-models-sync">Auto-Set Pi &amp; Maki CLI Model Lists</button>
+          <span class="caption">writes active models to ~/.pi/agent/models.json and ~/.config/maki/init.lua</span></div>
+      </section>
+      <section class="panel st-card" id="st-watch"><div class="panel-title"><span>Code Index Watcher</span><span class="caption">built-in async folder watcher &amp; auto-add (non-blocking, no launchd plist)</span></div>
         ${w.error ? `<p class="st-err">${esc(w.error)}</p>` : ""}
         <div class="st-row">${chk("enabled", "Enable watcher", w.enabled)}
           ${chk("auto_add_active_projects", "Auto-add active project folders", w.auto_add_active_projects)}
@@ -160,7 +226,9 @@
         <pre class="st-out" aria-live="polite"></pre>
         <table class="st-table"><thead><tr><th>Run</th><th>Mode</th><th>Rows</th><th>Ops</th><th>Applied</th><th>Kept (fact_loss)</th><th></th></tr></thead>
           <tbody>${runs || '<tr><td colspan="7" class="caption">No runs yet</td></tr>'}</tbody></table>
-      </section></div>`;
+      </section>
+    </div>`;
+    syncDim();
   }
 
   function vals(sec) {
@@ -244,6 +312,35 @@
         await post("/api/svc/settings/remote_auth", { rotate_token: true });
         notify("Token rotated.", "ok");
         await load();
+      } else if (a === "mod-add") {
+        const res = await post("/api/svc/settings/mod_add", { harness: p });
+        notify(`Installed SantaWork mod for ${(res.mod && res.mod.name) || p}.`, "ok");
+      } else if (a === "mod-remove") {
+        const ok = await askConfirm({
+          title: `Remove SantaWork mod from “${p}”?`,
+          body: "Removes only SantaWork's symlinks, hooks, and marker blocks while preserving your personal harness config.",
+          confirmLabel: "Remove Mod",
+          cancelLabel: "Cancel",
+          danger: true,
+        });
+        if (!ok) return;
+        const res = await post("/api/svc/settings/mod_remove", { harness: p });
+        notify(`Removed SantaWork mod from ${(res.mod && res.mod.name) || p}.`, "ok");
+      } else if (a === "save-mesh-sync") {
+        await post("/api/svc/settings/mesh_sync", vals(root.querySelector("#st-mesh-sync")));
+        notify("Saved Network Config Sync settings.", "ok");
+      } else if (a === "mesh-sync-now") {
+        const res = await post("/api/svc/settings/mesh_sync_now", {});
+        const r = (res && res.result) || {};
+        const bad = r.ok === false || r.status === "error" || r.error;
+        const peerCount = r.synced_nodes ?? r.peers;
+        notify(bad ? `Network sync failed: ${r.error || r.message || "unknown error"}`
+          : `Network sync done${r.message ? `: ${r.message}` : ""}${peerCount != null ? ` (${peerCount} peer(s))` : ""}.`, bad ? "error" : "ok");
+      } else if (a === "cli-models-sync") {
+        const res = await post("/api/svc/settings/cli_models_sync", { targets: ["pi", "maki"] });
+        const t = (res && res.targets) || {};
+        const n = (k) => (t[k] && t[k].models_count) ?? 0;
+        notify(`Configured Pi (${n("pi")} models) & Maki (${n("maki")} models).`, "ok");
       } else if (a === "jev-save") {
         const body = {
           provider: root.querySelector("#st-jev-preset").value,
@@ -268,7 +365,7 @@
         notify("Saved Memory Reorganize schedule.", "ok");
       } else if (a === "sync") {
         await post("/api/svc/codeindex/watch_sync", { project_id: p });
-        notify(`Synced watched folder “${p}”.`, "ok");
+        notify(`Queued async sync for “${p}”.`, "ok");
       } else if (a === "remove") {
         const ok = await askConfirm({
           title: `Stop watching “${p}”?`,
@@ -318,8 +415,11 @@
     }
   }
 
-  async function change(e) {
-    if (e.target.id === "st-lang-sel") {
+  function change(e) {
+    if (!root) return;
+    if (e.target.dataset && e.target.dataset.k === "enabled" && e.target.closest("#st-mesh-sync")) {
+      syncDim();
+    } else if (e.target.id === "st-lang-sel") {
       const box = root.querySelector(".st-custom");
       if (box) box.classList.toggle("st-hidden", e.target.value !== "__custom__");
     } else if (e.target.id === "st-jev-preset") {
@@ -327,6 +427,7 @@
       const ep = root.querySelector("#st-jev-endpoint"), md = root.querySelector("#st-jev-model");
       const presets = {
         opencode: ["https://opencode.ai/zen/v1/systemone", "jev-1.13-free"],
+        gemini: ["https://generativelanguage.googleapis.com/v1beta/decisions", "gemini-decision-2"],
         typesafe: ["https://api.typesafe.ai/v1/systemone", "jev-latest"],
         vercel: ["https://ai-gateway.vercel.sh/typesafe/v1/systemone", "typesafe-ai/jev"],
       };
@@ -340,7 +441,7 @@
     const f = new FormData(e.target);
     try {
       await post("/api/svc/codeindex/watch_add", { path: f.get("path"), project_id: f.get("project_id") || undefined });
-      notify("Added watched folder.", "ok");
+      notify("Added watched folder (indexing in background).", "ok");
       await load();
     } catch (err) {
       notify(String((err && err.message) || err), "error");
@@ -370,7 +471,7 @@
     title: "Settings",
     group: "Settings",
     keys: "t",
-    purpose: "Mod Connect URLs, response language, remote access & auto-tunnel, Jev decision model, Code Index Watcher folders and Memory Reorganize schedule.",
+    purpose: "Mod Connect URLs, response language, Network Config Sync, remote access & auto-tunnel, Jev decision model, Supported Harness Mods, Code Index Watcher folders and Memory Reorganize schedule.",
     mount(el, ctx) {
       root = el;
       ctxRef = ctx || null;

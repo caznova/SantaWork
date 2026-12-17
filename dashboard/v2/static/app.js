@@ -162,7 +162,35 @@ V2.register = function (spec) {
 V2.tabs = function () { return Array.from(registry.values()); };
 V2.tab = function (id) { return registry.get(id) || null; };
 
-/* ── API client (JSON over the same-origin /api proxy) ─────────────────────── */
+/* ── API client (JSON over the same-origin /api proxy, mesh-node aware) ────── */
+
+const MESH_PATH_MATCH = String((typeof location !== "undefined" && location.pathname) || "")
+  .match(/^\/mesh-node\/([A-Za-z0-9._-]+)(?:\/|$)/);
+const MESH_VIEW_NODE = MESH_PATH_MATCH ? MESH_PATH_MATCH[1] : null;
+const MESH_PREFIX = MESH_VIEW_NODE ? ("/mesh-node/" + MESH_VIEW_NODE) : "";
+
+V2.meshViewNode = MESH_VIEW_NODE;
+V2.gatewayNodeId = null;
+V2.meshNodes = [];
+
+V2.apiUrl = function apiUrl(path) {
+  const s = String(path || "");
+  if (!MESH_PREFIX || !s.startsWith("/") || s.startsWith(MESH_PREFIX + "/")) return s;
+  return MESH_PREFIX + s;
+};
+
+V2.switchMeshNode = function switchMeshNode(nodeId, gatewayNodeId) {
+  const gw = gatewayNodeId || V2.gatewayNodeId;
+  const hash = (typeof location !== "undefined" && location.hash) ? location.hash : "#/overview";
+  const target = (!nodeId || (gw && nodeId === gw))
+    ? ("/" + hash)
+    : ("/mesh-node/" + encodeURIComponent(nodeId) + "/" + hash);
+  try {
+    window.webkit?.messageHandlers?.santaworkNode?.postMessage(String(nodeId || ""));
+  } catch { /* browser mode */ }
+  if (typeof location !== "undefined") location.href = target;
+};
+
 
 /**
  * Send one API call. Throws Error(message) carrying the server's own message;
@@ -181,7 +209,7 @@ V2.api = {
     }
     let resp;
     try {
-      resp = await fetch(path, opts);
+      resp = await fetch(V2.apiUrl(path), opts);
     } catch (e) {
       throw httpError("Dashboard server unreachable — is serve_v2 running?", 0, null);
     }
@@ -1185,6 +1213,17 @@ function paletteItems() {
   items.push({ label: "New chat", hint: "Action", run: go("#/chat?new=1") },
     { label: "Switch theme", hint: "Action", run: cycleTheme },
     { label: "Toggle sidebar rail", hint: "Action", run: toggleRail });
+  if (Array.isArray(V2.meshNodes) && V2.meshNodes.length > 1) {
+    for (const n of V2.meshNodes) {
+      const roleTag = (n.role || "").toUpperCase();
+      const localTag = n.node_id === V2.gatewayNodeId ? " · This Machine" : "";
+      items.push({
+        label: "View Machine: " + (n.node_name || n.node_id),
+        hint: "Mesh · " + roleTag + localTag,
+        run: () => V2.switchMeshNode(n.node_id, V2.gatewayNodeId),
+      });
+    }
+  }
   return items;
 }
 
@@ -1311,8 +1350,83 @@ function startShellPoll() {
     renderLoopAlert(s);
     setFreshness(Date.now() / 1000);
     await refreshNavMeta(s);
+    refreshGatewayMeshNodes().catch(() => {});
   };
-  makePoller(() => load().catch((e) => { renderSwarmChip(null); throw e; }), 10000);
+    makePoller(() => load().catch((e) => { renderSwarmChip(null); refreshGatewayMeshNodes().catch(() => {}); throw e; }), 10000);
+}
+
+async function refreshGatewayMeshNodes() {
+  if (typeof fetch !== "function") return;
+  let resp;
+  try {
+    // Unprefixed root `/api/mesh/nodes` always queries the local gateway host serving this window.
+    resp = await fetch("/api/mesh/nodes");
+  } catch {
+    return;
+  }
+  if (!resp || !resp.ok) return;
+  let data = null;
+  try { data = await resp.json(); } catch { return; }
+  if (!data || !Array.isArray(data.nodes)) return;
+  V2.gatewayNodeId = data.node_id || null;
+  V2.meshNodes = data.nodes;
+  renderMeshNodeChip(data);
+}
+
+function renderMeshNodeChip(gateway) {
+  const chip = document.getElementById("mesh-node-chip");
+  if (!chip) return;
+  const nodes = Array.isArray(gateway && gateway.nodes) ? gateway.nodes : [];
+  const gwId = (gateway && gateway.node_id) || "";
+  const activeId = MESH_VIEW_NODE || gwId;
+  const isRemote = Boolean(MESH_VIEW_NODE && MESH_VIEW_NODE !== gwId);
+  const inNativeApp = Boolean(
+    typeof window !== "undefined" &&
+    (window.webkit?.messageHandlers?.santaworkRoute || window.webkit?.messageHandlers?.santaworkNode)
+  );
+
+  // Inside the native SantaWork app, the native header bar already renders the machine switcher;
+  // only show the web topbar chip when viewing a remote node so the remote context is unmistakable.
+  if ((nodes.length <= 1 && !isRemote) || (inNativeApp && !isRemote)) {
+    chip.hidden = true;
+    chip.textContent = "";
+    return;
+  }
+
+  chip.hidden = false;
+  chip.classList.toggle("is-remote", isRemote);
+  chip.textContent = "";
+
+  const prefix = el("span", { text: isRemote ? "⇄ Viewing:" : "Machine:" });
+  const sel = el("select", { class: "mesh-node-select", "aria-label": "Switch dashboard machine" });
+  let foundActive = false;
+  for (const n of nodes) {
+    const role = n.role === "master" ? "MASTER" : (n.role === "peer" ? "PEER" : "LOCAL");
+    const tag = n.node_id === gwId ? " (this machine)" : "";
+    const opt = el("option", { value: n.node_id, text: (n.node_name || n.node_id) + " · " + role + tag });
+    if (n.node_id === activeId) {
+      opt.selected = true;
+      foundActive = true;
+    }
+    sel.append(opt);
+  }
+  if (!foundActive && activeId) {
+    const opt = el("option", { value: activeId, text: activeId + " (remote)" });
+    opt.selected = true;
+    sel.append(opt);
+  }
+  sel.addEventListener("change", () => V2.switchMeshNode(sel.value, gwId));
+  chip.append(prefix, sel);
+
+  if (isRemote && gwId) {
+    chip.append(el("button", {
+      type: "button",
+      class: "mesh-node-back",
+      text: "↩ Local",
+      title: "Return to local machine dashboard",
+      onclick: () => V2.switchMeshNode(gwId, gwId),
+    }));
+  }
 }
 
 function renderSwarmChip(s) {

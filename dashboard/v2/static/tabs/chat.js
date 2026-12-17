@@ -223,8 +223,9 @@ function node(tag, attrs, ...children) {
   result.append(...children.filter((child) => child != null));
   return result;
 }
-function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
-function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } }
+function nodeKey(key) { return V2.meshViewNode ? ("mesh." + V2.meshViewNode + "." + key) : key; }
+function stored(key) { try { return localStorage.getItem(nodeKey(key)); } catch { return null; } }
+function remember(key, value) { try { localStorage.setItem(nodeKey(key), value); } catch { /* private mode */ } }
 function draftKey(sid) { return DRAFT_KEY + (sid || "new"); }
 function labelFor(chat) { return chat ? (chat.title || "Untitled chat") : "New chat"; }
 function projectFor(chat) { return chat && !chat.no_project ? (chat.project || chat.cwd || "Project") : "No project"; }
@@ -274,7 +275,7 @@ function showConnectionDetails() {
   if (!state) return;
   const avg = state.samples.length ? state.samples.reduce((a, b) => a + b, 0) / state.samples.length : null;
   const content = node("dl", { class: "chat-connection-details" });
-  for (const [key, value] of [["Backend", location.origin], ["Last", state.latency == null ? "—" : Math.round(state.latency) + " ms"],
+  for (const [key, value] of [["Backend", V2.meshViewNode ? (location.origin + "/mesh-node/" + V2.meshViewNode) : location.origin], ["Last", state.latency == null ? "—" : Math.round(state.latency) + " ms"],
     ["Average (" + state.samples.length + "/10)", avg == null ? "—" : Math.round(avg) + " ms"],
     ["Last OK", state.lastGood ? V2.fmt.abs(state.lastGood) : "never"], ["Failures", String(state.failures)],
     ["Browser online", String(navigator.onLine)]]) content.append(node("dt", { text: key }), node("dd", { text: value }));
@@ -1028,7 +1029,7 @@ async function attachFiles(files) {
 function bubbleAttachments(row, blocks) {
   const list = node("div", { class: "chat-bubble-files" });
   for (const block of blocks) {
-    const url = validUploadUrl(block.url) ? block.url :
+    const url = validUploadUrl(block.url) ? (V2.apiUrl ? V2.apiUrl(block.url) : block.url) :
       (block.type === "image" && IMAGE_TYPES.has(block.media_type) && block.data ? "data:" + block.media_type + ";base64," + block.data : "");
     if (block.type === "image" && url) {
       list.append(node("a", { href: url, target: "_blank", rel: "noopener noreferrer", "aria-label": "Open " + (block.name || "attached image") },

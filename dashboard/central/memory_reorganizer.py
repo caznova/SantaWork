@@ -1,13 +1,4 @@
-"""Built-in Memory Reorganize (in-process, CPU vectors, zero external notifications).
-
-run(apply=False) plans; run(apply=True) executes. Every run first writes an atomic 0600 snapshot
-<state_dir>/central/reorganize/snapshots/<run_id>.json, then: quarantines secret-like rows, drops
-ephemeral/prompt-echo noise, and dedups exact + near-duplicate memories inside each (scope, project)
-bucket (edges: cosine >= similarity_threshold, or mutual top-3 with z-score >= 1.0; components capped
-at 6). A merge only archives a row when the keeper keeps every durable token of it
-(validate_merge_tokens); otherwise both are kept ("fact_loss"). Writes are compare-and-swap on
-`revision` and logged to runs/<run_id>/applied.jsonl; restore() reverts rows whose revision did not drift.
-"""
+"""Built-in Memory Reorganize (in-process, CPU vectors, zero external notifications)."""
 from __future__ import annotations
 
 import json
@@ -32,14 +23,15 @@ NOISE_RES = [re.compile(p, re.I) for p in (
 NEGATIONS = {"not", "never", "no", "don't", "dont", "do not", "must", "avoid", "only", "without",
              "cannot", "can't", "forbidden", "prohibited", "\u0e44\u0e21\u0e48", "\u0e2b\u0e49\u0e32\u0e21", "\u0e2d\u0e22\u0e48\u0e32"}
 DURABLE_RES = [re.compile(p) for p in (
-    r"https?://[^\s'\"<>)]+",                       # URLs
-    r"\b[\w.-]+:\d{2,5}\b",                          # host:port
-    r"\b[A-Za-z_][A-Za-z0-9_]*=[^\s,;]+",            # KEY=VALUE
-    r"(?<![\w])--?[A-Za-z][\w-]*",                   # flags
-    r"(?:~|\.{1,2})?/?[\w.-]+(?:/[\w.-]+)+",         # paths
-    r"\b[a-z]+_[a-z0-9_]+\b|\b[a-z]+[A-Z]\w*\b|\b\w+\.\w+(?:\.\w+)*\b",  # identifiers
-    r"\b\d+(?:\.\d+)*\b",                            # numbers / versions
+    r"https?://[^\s'\"<>)]+",
+    r"\b[\w.-]+:\d{2,5}\b",
+    r"\b[A-Za-z_][A-Za-z0-9_]*=[^\s,;]+",
+    r"(?<![\w])--?[A-Za-z][\w-]*",
+    r"(?:~|\.{1,2})?/?[\w.-]+(?:/[\w.-]+)+",
+    r"\b[a-z]+_[a-z0-9_]+\b|\b[a-z]+[A-Z]\w*\b|\b\w+\.\w+(?:\.\w+)*\b",
+    r"\b\d+(?:\.\d+)*\b",
 )]
+
 
 def durable_tokens(text: str) -> set:
     toks = {m.group(0).rstrip(".,") for rx in DURABLE_RES for m in rx.finditer(text)}
@@ -47,13 +39,15 @@ def durable_tokens(text: str) -> set:
     toks |= {w for w in NEGATIONS if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", low)}
     return {t for t in toks if t}
 
+
 def validate_merge_tokens(sources: list, merged: str) -> list:
-    """Durable tokens of any source missing from `merged` (empty list = merge is safe)."""
     keep = durable_tokens(merged)
     return sorted({t for s in sources for t in durable_tokens(s)} - keep)
 
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip().lower())
+
 
 def _write_private(path: Path, data: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,6 +56,7 @@ def _write_private(path: Path, data: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(data)
     os.replace(tmp, path)
+
 
 class MemoryReorganizer:
     DEFAULTS = {"auto_enabled": False, "interval_hours": 24.0, "similarity_threshold": 0.92,
@@ -76,8 +71,6 @@ class MemoryReorganizer:
         self._stop = threading.Event()
         self._thread = None
         self.running = False
-
-    # ------------------------------------------------------------------ settings / schedule
 
     def settings(self) -> dict:
         try:
@@ -123,18 +116,16 @@ class MemoryReorganizer:
                     self.tick()
                 except Exception:
                     pass
-        self._thread = threading.Thread(target=loop, name="santawork-memory-reorganize", daemon=True)
+        self._thread = threading.Thread(target=loop, name="santaclaude-memory-reorganize", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
 
-    # ------------------------------------------------------------------ planning
-
     def _rows(self, scopes) -> list:
-        con = self.memory._con
-        rows = [self.memory._mem_row(r) for r in con.execute(
-            "SELECT * FROM memories WHERE status='approved' ORDER BY created_at").fetchall()]
+        with self.memory._db_lock:
+            rows = [self.memory._mem_row(r) for r in self.memory._con.execute(
+                "SELECT * FROM memories WHERE status='approved' ORDER BY created_at").fetchall()]
         return [r for r in rows if not scopes or r["scope"] in scopes or r["project"] in scopes]
 
     def _edges(self, items: list, threshold: float) -> list:
@@ -170,7 +161,7 @@ class MemoryReorganizer:
                 parent[x] = parent[parent[x]]
                 x = parent[x]
             return x
-        for _s, i, j in edges:  # strongest edges first; components never exceed MAX_COMPONENT
+        for _s, i, j in edges:
             a, b = find(i), find(j)
             if a != b and size[a] + size[b] <= MAX_COMPONENT:
                 parent[b] = a
@@ -211,13 +202,11 @@ class MemoryReorganizer:
                     ops.append({"type": "merge", "id": m["id"], "revision": m["revision"],
                                 "into": keeper["id"], "reason": "duplicate"})
         cap = int(max_remove_frac * len(rows))
-        removable = [o for o in ops if o["type"] != "quarantine"]  # secrets are always quarantined
+        removable = [o for o in ops if o["type"] != "quarantine"]
         deferred = removable[cap:]
         for o in deferred:
             o["status"] = "deferred"
         return {"ops": ops, "fact_loss": fact_loss, "cap": cap, "deferred": len(deferred)}
-
-    # ------------------------------------------------------------------ run / restore
 
     def run(self, apply: bool = False, scopes=None, similarity_threshold: float = 0.92,
             max_remove_frac: float = 0.25) -> dict:
@@ -242,7 +231,7 @@ class MemoryReorganizer:
                     op["status"] = "dry_run"
                     continue
                 status = "quarantined" if op["type"] == "quarantine" else "archived"
-                with con:
+                with self.memory._db_lock, con:
                     cur = con.execute(
                         "UPDATE memories SET status=?, superseded_by=?, revision=revision+1, "
                         "updated_at=? WHERE id=? AND revision=? AND status='approved'",
@@ -279,7 +268,10 @@ class MemoryReorganizer:
 
     def list_runs(self, limit: int = 20) -> list:
         out = []
-        dirs = sorted((self.dir / "runs").glob("*"), key=lambda d: d.stat().st_mtime, reverse=True)
+        runs_root = self.dir / "runs"
+        if not runs_root.is_dir():
+            return out
+        dirs = sorted(runs_root.glob("*"), key=lambda d: d.stat().st_mtime, reverse=True)
         for d in dirs[:limit]:
             try:
                 s = json.loads((d / "summary.json").read_text())
@@ -294,7 +286,8 @@ class MemoryReorganizer:
         ref = str(run_id_or_snapshot or "").strip()
         path = Path(ref) if ref.endswith(".json") else self.dir / "snapshots" / f"{ref}.json"
         snaps = (self.dir / "snapshots").resolve()
-        if not re.fullmatch(r"[\w.-]+", path.name) or path.resolve().parent != snaps or not path.is_file():
+        if not re.fullmatch(r"[\w.-]+", path.name) or not snaps.is_dir() \
+                or path.resolve().parent != snaps or not path.is_file():
             return {"status": "error", "error": "unknown snapshot"}
         rows = json.loads(path.read_text()).get("rows") or []
         run_id = path.stem
@@ -308,7 +301,8 @@ class MemoryReorganizer:
         con = self.memory._con
         restored, drifted, unchanged = [], [], 0
         for m in rows:
-            cur = con.execute("SELECT status, revision FROM memories WHERE id=?", (m["id"],)).fetchone()
+            with self.memory._db_lock:
+                cur = con.execute("SELECT status, revision FROM memories WHERE id=?", (m["id"],)).fetchone()
             if cur and cur[0] == m["status"] and cur[1] == m["revision"]:
                 unchanged += 1
                 continue
@@ -318,7 +312,7 @@ class MemoryReorganizer:
             restored.append(m["id"])
             if not apply:
                 continue
-            with con:
+            with self.memory._db_lock, con:
                 if cur:
                     con.execute("UPDATE memories SET status=?, superseded_by=?, text=?, "
                                 "revision=revision+1, updated_at=? WHERE id=? AND revision=?",

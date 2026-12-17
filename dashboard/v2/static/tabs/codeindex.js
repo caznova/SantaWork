@@ -429,10 +429,17 @@ V2.register({
   navMeta(shared) {
     // Service status shape from /api/status services.code_index.
     return Promise.resolve(shared ? shared.status : V2.api.get("/api/status")).then((s) => {
-      const svc = s.services && s.services.code_index;
+      const raw = s.services && s.services.code_index;
+      const svc = typeof raw === "string" ? { status: raw, latency_ms: null } : raw;
       if (!svc || svc.status === "unknown") return { state: "idle", text: "probing" };
-      return svc.status === "online" ? { state: "ok", text: svc.latency_ms + " ms" }
-                                     : { state: "error", text: "offline" };
+      if (svc.status === "online") {
+        const prefix = svc.storage_role === "host" ? "Host · "
+                     : svc.storage_role === "client" ? "Client · "
+                     : svc.storage_role === "local" ? "Local · " : "";
+        const lat = svc.latency_ms == null ? (prefix ? prefix.slice(0, -3) : "online") : (prefix + svc.latency_ms + " ms");
+        return { state: "ok", text: lat };
+      }
+      return { state: "error", text: svc.storage_role === "client" ? "host offline" : "offline" };
     }).catch(() => ({ state: "error", text: "offline" }));
   },
 });
@@ -478,7 +485,10 @@ function render() {
   // upstream health line — its failure does not blank the rest of the page
   const u = d.upstream || {};
   const health = el("div", { class: "health" });
-  health.append(V2.ui.status(u.ok ? "ok" : "error", u.ok ? "online" : "down"));
+  const statusLabel = u.ok
+    ? ("online" + (u.role_label ? (" · " + u.role_label) : ""))
+    : ("down" + (u.role_label ? (" · " + u.role_label) : ""));
+  health.append(V2.ui.status(u.ok ? "ok" : "error", statusLabel));
   if (u.ok) {
     health.append(el("span", { class: "url", text: u.url || "" }));
     health.append(caption([latencyLabel(u.latency_ms), u.transport || ""].filter(Boolean).join(" · ")));

@@ -8,9 +8,9 @@ Payload compatible with mods/claude-mod/src/services/bridgeClient.ts and dashboa
 from __future__ import annotations
 
 import base64
-import json
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -23,7 +23,6 @@ _FM_DESC = re.compile(r"^description:\s*[\"']?([^\"'\n]+?)[\"']?\s*$", re.M)
 
 
 def _meta_from_md(skill_md: str) -> tuple:
-    """(name, description) from SKILL.md frontmatter, with sane fallbacks."""
     name = desc = ""
     m = re.match(r"^---\s*\n([\s\S]*?)\n---", skill_md)
     if m:
@@ -52,21 +51,22 @@ class BuiltinSkills:
         self.db_path = central / "skills_store.db"
         self.embedder = embedder or CpuEmbedder()
         self.vectors = VectorStore(self.db_path)
-        self._con = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        self._con.execute("PRAGMA journal_mode=WAL")
-        self._con.executescript("""
-            CREATE TABLE IF NOT EXISTS skills (
-                id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
-                description TEXT NOT NULL DEFAULT '', skill_md TEXT NOT NULL DEFAULT '',
-                source_dir TEXT NOT NULL DEFAULT '', owner_client_id TEXT NOT NULL DEFAULT '',
-                created_at REAL NOT NULL, updated_at REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS companions (
-                skill_id TEXT NOT NULL, rel_path TEXT NOT NULL,
-                content_base64 TEXT NOT NULL DEFAULT '', PRIMARY KEY (skill_id, rel_path));
-        """)
-        self._con.commit()
-
-    # ------------------------------------------------------------------ ops
+        self._db_lock = threading.RLock()
+        self._con = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
+        with self._db_lock:
+            self._con.execute("PRAGMA journal_mode=WAL")
+            self._con.execute("PRAGMA synchronous=NORMAL")
+            self._con.executescript("""
+                CREATE TABLE IF NOT EXISTS skills (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '', skill_md TEXT NOT NULL DEFAULT '',
+                    source_dir TEXT NOT NULL DEFAULT '', owner_client_id TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL, updated_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS companions (
+                    skill_id TEXT NOT NULL, rel_path TEXT NOT NULL,
+                    content_base64 TEXT NOT NULL DEFAULT '', PRIMARY KEY (skill_id, rel_path));
+            """)
+            self._con.commit()
 
     def learn(self, payload: dict) -> tuple:
         skill_id = str((payload or {}).get("skill_id") or "").strip()
@@ -77,7 +77,7 @@ class BuiltinSkills:
             return 400, {"error": "skill_md must be 1-%d chars" % MAX_SKILL_MD}
         fm_name, fm_desc = _meta_from_md(skill_md)
         name = str(payload.get("skill_name") or fm_name or skill_id)[:200]
-        desc = fm_desc[:500]
+        desc = (str(payload.get("description") or "").strip() or fm_desc)[:500]
         companions = []
         for comp in payload.get("companion_files") or payload.get("companions") or []:
             if not isinstance(comp, dict) or not comp.get("rel_path"):
@@ -88,8 +88,9 @@ class BuiltinSkills:
                 content_b64 = base64.b64encode(
                     raw.encode() if isinstance(raw, str) else bytes(raw)).decode()
             companions.append((str(comp["rel_path"])[:512], content_b64))
+        vec = self.embedder.embed([f"{name}\n{desc}\n{skill_md[:2000]}"], kind="passage")[0]
         now = time.time()
-        with self._con:
+        with self._db_lock, self._con:
             self._con.execute(
                 "INSERT OR REPLACE INTO skills (id, name, description, skill_md, source_dir,"
                 " owner_client_id, created_at, updated_at) VALUES (?,?,?,?,?,?,"
@@ -100,50 +101,41 @@ class BuiltinSkills:
             self._con.executemany(
                 "INSERT INTO companions (skill_id, rel_path, content_base64) VALUES (?,?,?)",
                 [(skill_id, rel, b64) for rel, b64 in companions])
-        vec = self.embedder.embed([f"{name}\n{desc}\n{skill_md[:2000]}"], kind="passage")[0]
         self.vectors.upsert("skills", skill_id, vec,
                             {"id": skill_id, "name": name, "description": desc})
         return 200, {"status": "ok", "skill_id": skill_id, "name": name,
                      "companion_count": len(companions)}
 
     def learn_from_gate(self, payload: dict) -> None:
-        """Knowledge Gate approval sink (payload from a held skill proposal)."""
         self.learn(payload if isinstance(payload, dict) else {})
 
     def forget(self, skill_id: str) -> tuple:
         skill_id = str(skill_id or "").strip()
-        cur = self._con.execute("DELETE FROM skills WHERE id=?", (skill_id,))
-        self._con.execute("DELETE FROM companions WHERE skill_id=?", (skill_id,))
-        self._con.commit()
+        with self._db_lock, self._con:
+            cur = self._con.execute("DELETE FROM skills WHERE id=?", (skill_id,))
+            self._con.execute("DELETE FROM companions WHERE skill_id=?", (skill_id,))
         self.vectors.delete("skills", skill_id)
         return 200, {"status": "ok", "skill_id": skill_id, "deleted": bool(cur.rowcount)}
 
-    def clear_all(self) -> tuple:
-        cur = self._con.execute("DELETE FROM skills")
-        count = cur.rowcount
-        self._con.execute("DELETE FROM companions")
-        if self._con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='vectors'").fetchone():
-            self._con.execute("DELETE FROM vectors WHERE namespace='skills'")
-        self._con.commit()
-        return 200, {"status": "ok", "deleted": count}
-
     def inventory(self) -> tuple:
-        rows = self._con.execute(
-            "SELECT s.id, s.name, s.description, s.updated_at, s.source_dir,"
-            " (SELECT COUNT(*) FROM companions c WHERE c.skill_id = s.id) FROM skills s"
-            " ORDER BY s.updated_at DESC").fetchall()
+        with self._db_lock:
+            rows = self._con.execute(
+                "SELECT s.id, s.name, s.description, s.updated_at, s.source_dir,"
+                " (SELECT COUNT(*) FROM companions c WHERE c.skill_id = s.id) FROM skills s"
+                " ORDER BY s.updated_at DESC").fetchall()
         return 200, {"skills": [
             {"id": r[0], "name": r[1], "description": r[2], "updated_at": r[3],
              "companion_count": int(r[5]), "source_dir": r[4]} for r in rows]}
 
     def export(self, skill_id: str, owner_client_id: str = "") -> tuple:
-        row = self._con.execute("SELECT * FROM skills WHERE id=?",
-                                (str(skill_id or "").strip(),)).fetchone()
-        if not row:
-            return 404, {"error": "skill not found"}
-        comps = [{"rel_path": r[0], "content_base64": r[1]} for r in self._con.execute(
-            "SELECT rel_path, content_base64 FROM companions WHERE skill_id=? ORDER BY rel_path",
-            (row[0],)).fetchall()]
+        with self._db_lock:
+            row = self._con.execute("SELECT * FROM skills WHERE id=?",
+                                    (str(skill_id or "").strip(),)).fetchone()
+            if not row:
+                return 404, {"error": "skill not found"}
+            comps = [{"rel_path": r[0], "content_base64": r[1]} for r in self._con.execute(
+                "SELECT rel_path, content_base64 FROM companions WHERE skill_id=? ORDER BY rel_path",
+                (row[0],)).fetchall()]
         return 200, {"skill_id": row[0], "skill_name": row[1], "skill_md": row[3],
                      "companion_files": comps, "source_dir": row[4],
                      "owner_client_id": row[5] or owner_client_id}
@@ -153,7 +145,8 @@ class BuiltinSkills:
         if not query:
             return 400, {"error": "query required"}
         limit = max(1, min(int(limit or 5), 50))
-        rows = self._con.execute("SELECT id, name, description, skill_md FROM skills").fetchall()
+        with self._db_lock:
+            rows = self._con.execute("SELECT id, name, description, skill_md FROM skills").fetchall()
         if not rows:
             return 200, {"shortlist": [], "skills": [], "selector": "cpu_embedding"}
         sem = {}
@@ -177,8 +170,6 @@ class BuiltinSkills:
         return 200, {"shortlist": shortlist, "skills": shortlist,
                      "selector": "cpu_embedding", "count": len(scored)}
 
-    # ------------------------------------------------------------------ dispatch
-
     def handle(self, method: str, subpath: str, query: dict, body: dict) -> tuple:
         method = (method or "GET").upper()
         subpath = (subpath or "").strip("/")
@@ -200,7 +191,5 @@ class BuiltinSkills:
                 return self.forget(str(payload.get("skill_id") or ""))
             if action == "inventory_get":
                 return self.inventory()
-            if action == "clear_all":
-                return self.clear_all()
             return 400, {"error": f"unknown action '{action}'"}
         return 404, {"error": "not_found"}

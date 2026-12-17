@@ -91,7 +91,7 @@ def test_pool_preserves_draft_and_renders_no_benchmarks() -> None:
     assert.equal((await spec.navMeta()).text, 'unsaved');
     assertNoBenchmarks();
     click(button(ctx.actions, 'Discard'));
-    assert.equal(cli('claude').getAttribute('aria-pressed'), 'true');
+    assert.equal(cli('maki').getAttribute('aria-pressed'), 'true');
     assert.notEqual((await spec.navMeta()).text, 'unsaved');
     assertNoBenchmarks();
     spec.unmount();
@@ -101,9 +101,9 @@ def test_pool_preserves_draft_and_renders_no_benchmarks() -> None:
 def test_pool_harness_switch_updates_all_pi_only_badges_and_saves() -> None:
     run_js("pool", r"""
     const model = 'vercel/anthropic/claude-test', entry = { provider: 'a', model };
-    const config = { hash: 'h1', default_cli: 'claude', pi_found: false, maki_found: false, fast: [entry],
+    const config = { hash: 'h1', default_cli: 'maki', pi_found: false, maki_found: false, fast: [entry],
       pinned: { cards: [{ names: [{ name: 'review' }], models: [entry] }] } };
-    const catalog = { swarm: [{ ...entry, id: model, usable: true, pi_only: true }] };
+    const catalog = { swarm: [{ ...entry, id: model, usable: true }] };
     V2.api.get = async (path) => path.endsWith('/config') ? config : path.endsWith('/catalog') ? catalog : {};
     const posts = [];
     V2.api.post = async (path, body) => { posts.push([path, body]); Object.assign(config, body, { hash: 'h' + (posts.length + 1) }); return {}; };
@@ -111,31 +111,25 @@ def test_pool_harness_switch_updates_all_pi_only_badges_and_saves() -> None:
     const harness = root.querySelector('.t-harness-panel'), pools = root.querySelector('.t-pools-section');
     assert.equal(harness.parentElement, pools.parentElement);
     assert.equal(harness.querySelector('h2').textContent, 'Backend harness');
-    assert.match(harness.querySelector('.t-harness-desc').textContent, /new Dashboard Chat \(Boss\) sessions and swarm workers/i);
+    assert.match(harness.querySelector('.t-harness-desc').textContent, /new Dashboard Chat sessions and custom-provider workers/i);
     assert.equal(pools.querySelector('h2').textContent, 'Model pools');
     assert.doesNotMatch(root.textContent, /\(gateway a\)/i);
     const cli = (name) => harness.querySelectorAll('[data-default-cli]').find((b) => b.dataset.defaultCli === name);
-    assert.ok(cli('claude') && cli('pi') && cli('maki'));
-    function check(nonClaude) {
-      const badge = nonClaude ? '.pi-only' : '.skipped';
-      const item = pools.querySelector('.t-pool-cat-item');
-      assert.equal(item.getAttribute('draggable'), 'true'); assert.ok(button(item, 'Add'));
-      assert.equal(item.querySelector(badge).textContent, nonClaude ? 'Pi / Maki' : 'Pi / Maki · skipped on Claude');
-      for (const cls of ['.t-fast-row', '.t-pin-row']) {
-        const row = pools.querySelector(cls);
-        assert.equal(row.classList.contains('is-skipped'), !nonClaude);
-        assert.equal(row.querySelector(badge).textContent, nonClaude ? 'Pi / Maki' : 'skipped on Claude');
-      }
-      assert.equal(harness.querySelector('.t-harness-warn').hidden, !nonClaude);
-    }
-    check(false); click(cli('pi')); check(true);
-    click(button(ctx.actions, 'Discard')); check(false);
+    assert.ok(!cli('claude') && cli('pi') && cli('maki'));
+    const item = pools.querySelector('.t-pool-cat-item');
+    assert.equal(item.getAttribute('draggable'), 'true'); assert.ok(button(item, 'Add'));
+    assert.equal(item.querySelector('.pi-only'), null);
+    assert.equal(item.querySelector('.skipped'), null);
+    click(cli('pi'));
+    assert.match(harness.querySelector('.t-harness-warn').textContent, /Pi is not installed on this host/i);
+    click(button(ctx.actions, 'Discard'));
+    assert.equal(cli('maki').getAttribute('aria-pressed'), 'true');
     click(cli('pi')); click(button(ctx.actions, 'Save')); await tick();
     assert.equal(posts.length, 1); assert.equal(posts[0][0], '/api/pools/save');
     assert.equal(posts[0][1].default_cli, 'pi');
-    assert.notEqual((await spec.navMeta()).text, 'unsaved'); check(true);
-    click(cli('maki')); check(true);
-    assert.match(harness.querySelector('.t-harness-warn').textContent, /Maki binary not found.*new chats and workers fall back to Claude CLI/i);
+    assert.notEqual((await spec.navMeta()).text, 'unsaved');
+    click(cli('maki'));
+    assert.match(harness.querySelector('.t-harness-warn').textContent, /Maki is not installed on this host|Neither Maki nor Pi is installed/i);
     click(button(ctx.actions, 'Save')); await tick();
     assert.equal(posts.length, 2); assert.equal(posts[1][1].default_cli, 'maki');
     spec.unmount();

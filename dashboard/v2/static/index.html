@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Overview · SantaWork</title>
   <link rel="icon" type="image/png" href="favicon.png">
-  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="base.css?v=sw4">
   <!-- per-tab styles: scoped under .t-<id>, created empty so the link never 404s -->
   <link rel="stylesheet" href="tabs/overview.css">
   <link rel="stylesheet" href="tabs/chat.css">
   <link rel="stylesheet" href="tabs/agents.css?v=sw3">
   <link rel="stylesheet" href="tabs/swarm.css">
   <link rel="stylesheet" href="tabs/pipelines.css">
-  <link rel="stylesheet" href="tabs/pool.css?v=sw3">
+  <link rel="stylesheet" href="tabs/pool.css?v=sw4">
   <link rel="stylesheet" href="tabs/providers.css?v=sw3">
   <link rel="stylesheet" href="tabs/mesh.css?v=sw2">
   <link rel="stylesheet" href="tabs/settings.css?v=sw3">
@@ -42,6 +42,7 @@
         <button class="btn ghost menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">Menu</button>
         <div class="topbar-status">
           <span class="chip" id="swarm-chip"><span class="v2-status" data-state="idle"><span class="glyph" aria-hidden="true">○</span><span>starting…</span></span></span>
+          <span class="chip mesh-node-chip" id="mesh-node-chip" hidden></span>
           <span class="chip" id="source-chip" hidden></span>
         </div>
         <div class="topbar-actions">
@@ -81,21 +82,21 @@
   <div id="overlays"></div>
   <div class="sr-only" id="live" aria-live="polite"></div>
 
-  <script src="app.js?v=sw3"></script>
+  <script src="app.js?v=sw4"></script>
   <!-- tabs: each file calls V2.register({id, title, group, purpose, keys, mount}) at load time -->
-  <script src="tabs/overview.js"></script>
-  <script src="tabs/chat.js"></script>
+  <script src="tabs/overview.js?v=sw4"></script>
+  <script src="tabs/chat.js?v=sw4"></script>
   <script src="tabs/agents.js?v=sw3"></script>
   <script src="tabs/swarm.js"></script>
   <script src="tabs/pipelines.js"></script>
-  <script src="tabs/pool.js?v=sw3"></script>
-  <script src="tabs/providers.js?v=sw3"></script>
-  <script src="tabs/mesh.js?v=sw3"></script>
-  <script src="tabs/settings.js?v=sw3"></script>
+  <script src="tabs/pool.js?v=sw4"></script>
+  <script src="tabs/providers.js?v=sw4"></script>
+  <script src="tabs/mesh.js?v=sw4"></script>
+  <script src="tabs/settings.js?v=sw4"></script>
   <script src="tabs/proxies.js?v=sw3"></script>
-  <script src="tabs/memory.js"></script>
+  <script src="tabs/memory.js?v=sw4"></script>
   <script src="tabs/knowledge.js"></script>
-  <script src="tabs/skills.js?v=sw3"></script>
-  <script src="tabs/codeindex.js?v=sw3"></script>
+  <script src="tabs/skills.js?v=sw4"></script>
+  <script src="tabs/codeindex.js?v=sw4"></script>
 </body>
 </html>

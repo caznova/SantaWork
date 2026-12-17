@@ -1,17 +1,8 @@
-"""Service tab: memory — Worker Memory dashboard on the SantaClaude gateway (19642).
+"""Service tab: memory — Worker Memory dashboard on SantaClaude's built-in Central Service.
 
-See svc_common.py for the handler contract. Everything here goes through the gateway's HTTP API with the
-admin token from ~/.santawork/worker-memory.token (read server-side, never returned to the browser).
-
-What the gateway can and cannot tell us (it has no direct access to authority.db):
-  * Active memories      = GET /v1/memories per scope (approved AND indexed=1 only), ≤500 per scope.
-  * Pending / unpublished = /v1/admin/pending, /v1/admin/unpublished.
-  * History (deleted / superseded / rejected) has no list API -> counted from the audit trail
-    (memory.delete / memory.update / memory.reject events) and labelled as such.
-  * There is no "list projects" API: project ids are discovered from ~/projects (same cleaning + aliases as
-    server.py's memory_project_id), the audit trail, the pending/unpublished queues, and "default".
-  * Hosts and run tokens have no GET API -> reported as unavailable. Chat keys: GET /v1/admin/chat-keys.
-Reads are cached for CACHE_TTL_S so tab polling does not hammer the Central service; writes clear the cache.
+See svc_common.py for the handler contract. Built-in in-app memory needs no token file; if
+~/.santaclaude/worker-memory.token exists, it is passed server-side and never exposed to the browser.
+Reads are cached for CACHE_TTL_S so tab polling stays instant; writes clear the cache.
 """
 from __future__ import annotations
 
@@ -22,25 +13,26 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from svc_common import WORKER_MEMORY_URL, ServiceError, read_token, svc_json
+if __package__:
+    from .svc_common import WORKER_MEMORY_URL, ServiceError, central_role_info, read_token, svc_json
+else:
+    from svc_common import WORKER_MEMORY_URL, ServiceError, central_role_info, read_token, svc_json
 
 BASE_URL = WORKER_MEMORY_URL
 TOKEN_REL = ".santawork/worker-memory.token"
 CACHE_TTL_S = 20.0
-LIST_LIMIT = 500        # gateway caps GET /v1/memories at 500
-AUDIT_LIMIT = 1000      # gateway caps GET /v1/admin/audit at 1000
-MAX_TEXT = 8 * 1024     # gateway MAX_TEXT
+LIST_LIMIT = 500
+AUDIT_LIMIT = 1000
+MAX_TEXT = 8 * 1024
 KINDS = ("fact", "preference", "decision")
 # keep identical to server.py PROJECT_ALIASES / mods/claude-mod memoryContext.ts
 PROJECT_ALIASES: dict[str, str] = {}
-_MEM_ID = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+_MEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _PROJECT = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 _cache: dict = {}
 _cache_lock = threading.Lock()
 
-
-# ------------------------------------------------------------------ plumbing
 
 def _token() -> str:
     return read_token(TOKEN_REL)  # optional: the built-in in-app memory needs no token file
@@ -89,8 +81,6 @@ def _clean_project(name: str) -> str:
     return PROJECT_ALIASES.get(c, c)
 
 
-# ------------------------------------------------------------------ cached upstream reads
-
 def _whoami(refresh=False) -> dict:
     return _cached("whoami", lambda: _gw("/v1/whoami"), refresh)
 
@@ -123,6 +113,18 @@ def _projects(refresh=False) -> list:
                      if p.is_dir() and not p.name.startswith("."))
     except OSError:
         pass
+    def _db_projects() -> list:
+        try:
+            res = _gw("/v1/projects").get("projects", [])
+            return res if isinstance(res, list) else []
+        except ServiceError:
+            return []
+
+    names.update(
+        str(p.get("project") if isinstance(p, dict) else p)
+        for p in _cached("db_projects", _db_projects, refresh)
+        if (p.get("project") if isinstance(p, dict) else p)
+    )
     for row in _audit(refresh) + _pending(refresh) + _unpublished(refresh):
         if row.get("project"):
             names.add(str(row["project"]))
@@ -131,7 +133,7 @@ def _projects(refresh=False) -> list:
 
 def _all_lists(refresh=False) -> dict:
     """{"shared": [...], "<project>": [...]} for every discovered project, fetched in parallel."""
-    projects = _projects()  # discovery inputs are cached; only the per-scope lists honour refresh
+    projects = _projects(refresh)
     with ThreadPoolExecutor(max_workers=6) as ex:
         shared = ex.submit(_list, None, refresh)
         futs = {p: ex.submit(_list, p, refresh) for p in projects}
@@ -140,12 +142,9 @@ def _all_lists(refresh=False) -> dict:
     return out
 
 
-# ------------------------------------------------------------------ aggregation
-
 def _history_from_audit(audit: list) -> dict:
-    """No list API for history rows: count the lifecycle events in the audit trail instead."""
     deleted = sum(1 for a in audit if a.get("action") == "memory.delete" and a.get("ok"))
-    superseded = sum(1 for a in audit if a.get("action") == "memory.update")  # supersede commits even if indexing failed
+    superseded = sum(1 for a in audit if a.get("action") == "memory.update")
     rejected = sum(1 for a in audit if a.get("action") == "memory.reject" and a.get("ok"))
     return {"deleted": deleted, "superseded": superseded, "rejected": rejected,
             "total": deleted + superseded + rejected, "source": "audit",
@@ -154,7 +153,7 @@ def _history_from_audit(audit: list) -> dict:
 
 def _overview(refresh: bool) -> dict:
     t0 = time.time()
-    svc_json(BASE_URL + "/healthz", timeout=4.0)  # unauthenticated liveness; raises → status passthrough
+    svc_json(BASE_URL + "/healthz", timeout=4.0)
     latency_ms = round((time.time() - t0) * 1000, 1)
     who = _whoami(refresh)
     pending, unpub, audit = _pending(refresh), _unpublished(refresh), _audit(refresh)
@@ -172,14 +171,15 @@ def _overview(refresh: bool) -> dict:
         "status": "ok",
         "cached_at": time.time(),
         "gateway": {"url": BASE_URL, "healthy": True, "latency_ms": latency_ms,
-                    "identity": {k: who.get(k) for k in ("kind", "host_id", "role", "permissions")}},
+                    "identity": {k: who.get(k) for k in ("kind", "host_id", "role", "permissions")},
+                    **central_role_info()},
         "summary": {
             "active_memories": active,
             "shared_memories": len(lists.get("shared", [])),
             "pending_proposals": len(pending),
             "approved_unindexed": len(unpub),
             "history": _history_from_audit(audit),
-            "audit_events": max((a.get("id") or 0 for a in audit), default=0),  # AUTOINCREMENT id = events ever written
+            "audit_events": max((a.get("id") or 0 for a in audit), default=0),
             "enrolled_hosts": None,
             "total_records": None,
         },
@@ -314,8 +314,6 @@ def handle_get(sub: str, query: dict) -> tuple[int, dict] | None:
     return None
 
 
-# ------------------------------------------------------------------ writes (each one confirm()-gated in the UI)
-
 def _mem_id(body: dict) -> str:
     mid = str((body or {}).get("mem_id") or "")
     if not _MEM_ID.fullmatch(mid):
@@ -329,7 +327,7 @@ def _search(body: dict) -> dict:
         raise ServiceError(400, "query must be 1-2048 chars")
     project = str(body.get("project") or "all")
     limit = _int(body.get("limit"), 15, 1, 50)
-    if project == "all":  # every scope that actually holds active memories
+    if project == "all":
         targets = [(None if k == "shared" else k) for k, v in _all_lists().items() if v]
     elif project == "shared":
         targets = [None]
@@ -396,7 +394,7 @@ def handle_post(sub: str, body: dict) -> tuple[int, dict] | None:
         if body.get("auto_approve") and proposed.get("mem_id"):
             try:
                 res["approved"] = _gw("/v1/admin/approve", {"mem_id": proposed["mem_id"]})
-            except ServiceError as e:  # proposal exists; tell the UI it is still pending
+            except ServiceError as e:
                 res["approve_error"] = e.message
         return 200, {"status": "ok", **res}
     else:
