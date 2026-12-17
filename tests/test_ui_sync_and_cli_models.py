@@ -52,10 +52,6 @@ def fakes(tmp_path, monkeypatch):
     return cfg_path, calls
 
 
-BACKEND_WIP = "svc_settings mesh_sync/cli_models_sync not merged yet"
-
-
-@pytest.mark.xfail(strict=True, reason=BACKEND_WIP)
 def test_svc_settings_mesh_sync_and_cli_models(fakes, monkeypatch):
     cfg_path, calls = fakes
     code, ov = svc_settings.handle_get("overview", {})

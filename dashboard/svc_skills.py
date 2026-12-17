@@ -557,4 +557,20 @@ def handle_post(sub: str, body: dict) -> tuple | None:
         reset_at = _write_stats_reset()
         _reset_caches()
         return 200, {"status": "ok", "reset_at": reset_at}
+    if sub == "clear_central":
+        res = _rpc("clear_all", {})
+        try:
+            (svc_common.santawork_home() / "skill-sync-state.json").unlink()
+        except OSError:
+            pass
+        learned = svc_common.santawork_home() / "skills" / "learned"
+        if learned.is_dir():
+            for md in learned.glob("*.md"):
+                try:
+                    md.unlink()
+                except OSError:
+                    pass
+        _write_stats_reset()
+        _reset_caches()
+        return 200, {"status": "ok", "deleted": res.get("deleted", 0)}
     return None
