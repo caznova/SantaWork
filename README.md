@@ -273,3 +273,7 @@ The [Thai edition](README.th.md) links to the corresponding Thai guides under `d
 - [Architecture Blueprint](blueprint/DESIGN.md)
 - [Central services](services/README.md)
 - [Code Index](services/code-index/README.md)
+
+## License
+
+Released under the [MIT License](LICENSE).

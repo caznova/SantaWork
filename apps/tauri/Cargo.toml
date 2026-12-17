@@ -2,6 +2,7 @@
 name = "santawork"
 version = "1.0.0"
 description = "SantaWork Mission Control desktop app (Windows / Linux)"
+license = "MIT"
 edition = "2021"
 
 [build-dependencies]

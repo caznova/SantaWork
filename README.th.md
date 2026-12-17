@@ -268,3 +268,7 @@ SantaWork/
 - [แผนผังสถาปัตยกรรม](docs/th/blueprint.md)
 - [บริการส่วนกลาง](docs/th/services.md)
 - [ดัชนีโค้ด](docs/th/services-code-index.md)
+
+## สัญญาอนุญาต (License)
+
+เผยแพร่ภายใต้สัญญาอนุญาต [MIT License](LICENSE)
