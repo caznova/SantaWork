@@ -2,6 +2,13 @@
 
 > 🌐 **Language:** [English](README.md) | **ภาษาไทย**
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg?logo=python&logoColor=white)](dashboard/)
+[![TypeScript & JavaScript](https://img.shields.io/badge/TypeScript%20%7C%20JavaScript-Node.js%2020%2B-3178c6.svg?logo=typescript&logoColor=white)](mods/)
+[![Swift](https://img.shields.io/badge/Swift-macOS%20AppKit-f05138.svg?logo=swift&logoColor=white)](apps/macos/)
+[![Rust](https://img.shields.io/badge/Rust-Tauri%20v2-f97316.svg?logo=rust&logoColor=white)](apps/tauri/Cargo.toml)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-10b981.svg)](apps/desktop/README.md)
+
 **SantaWork** คือแอปที่ออกแบบมาสำหรับผู้ที่มีผู้ให้บริการโมเดล (Model Providers) หรือเครื่องมือ CLI หลายค่าย เช่น **Claude**, **Codex**, **Antigravity (`agy`)**, **Muse** รวมถึง Custom API Providers ต่าง ๆ แล้วต้องการแบ่งและจับคู่งานที่สั่งไปยังโมเดลให้เหมาะสมกับลักษณะงาน รวมถึงสุ่มหรือกระจายงานลงแต่ละโมเดลในพูลที่กำหนดเองได้ (`fast` และ `pinned`)
 
 - **สลับไปใช้โมเดลเจ้าอื่นอัตโนมัติ & คัดกรองงานด้วย Jev:** เมื่อโมเดลตัวใดติดโควตาเต็มหรือเกิดข้อผิดพลาดระหว่างทำงาน ระบบจะสลับไปใช้โมเดลเจ้าอื่นในพูลรับช่วงงานต่อให้อัตโนมัติ พร้อมตัวช่วย **Jev Auto-Picker** (`jev-1.13-free` ค่าเริ่มต้นใช้ฟรี) ที่วิเคราะห์เนื้อหางานแล้วจับคู่เข้าการ์ดโมเดลที่ถนัดงานนั้นโดยอัตโนมัติ
@@ -65,11 +72,11 @@ SantaWork ใช้ **โมเดล ONNX เพียงตัวเดีย�
 
 | รายการ | รายละเอียด |
 |---|---|
-| **รีโปบน Hugging Face** | [`Xenova/multilingual-e5-small`](https://huggingface.co/Xenova/multilingual-e5-small) (เปลี่ยนได้ผ่าน `SANTAWORK_EMBED_MODEL`) |
-| **ไฟล์ที่ดาวน์โหลดและขนาด** | `onnx/model_quantized.onnx` (~113 MB รุ่น INT8 Quantized; หากรีโปที่กำหนดเองไม่มีไฟล์นี้จะใช้ `onnx/model.onnx` แทน) + `tokenizer.json` (~16 MB) — **รวมประมาณ 129 MB** |
-| **สเปกเวกเตอร์และภาษาที่รองรับ** | เวกเตอร์ E5 ขนาด `384` มิติ (ใส่ prefix `query: ` / `passage: `, ทำ attention-mask mean pooling และ L2 normalization รองรับทั้งภาษาไทย ภาษาอังกฤษ ภาษาอื่น ๆ และซอร์สโค้ด) |
+| **รีโปบน Hugging Face** | [`onnx-community/embeddinggemma-300m-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX) (เปลี่ยนได้ผ่าน `SANTAWORK_EMBED_MODEL`) |
+| **ไฟล์ที่ดาวน์โหลดและขนาด** | `onnx/model_quantized.onnx` + `onnx/model_quantized.onnx_data` (~295 MB รุ่น INT8 Quantized พร้อมไฟล์น้ำหนักคู่กัน; หากรีโปที่กำหนดเองไม่มีไฟล์นี้จะใช้ `onnx/model.onnx` แทน) + `tokenizer.json` (~19 MB) — **รวมประมาณ 315 MB** |
+| **สเปกเวกเตอร์และภาษาที่รองรับ** | เวกเตอร์ EmbeddingGemma-300M ขนาด `768` มิติ (ใส่ prefix `task: search result \| query: ` / `title: none \| text: `, ใช้เอาต์พุต `sentence_embedding` + L2 normalization, รองรับสูงสุด `2,048` โทเคน, รองรับการตัดมิติแบบ Matryoshka MRL เช่น `SANTAWORK_EMBED_DIM=384` และมีระบบ Re-index เวกเตอร์ใน SQLite อัตโนมัติเมื่อเปลี่ยนโมเดลหรือจำนวนมิติ) |
 | **เอนจินประมวลผล** | `onnxruntime` บังคับรันบน CPU ล้วน (`CPUExecutionProvider` ไม่ใช้ GPU/CUDA/Metal) ร่วมกับ `tokenizers` |
-| **โฟลเดอร์เก็บแคชในเครื่อง** | `~/.santawork/models/multilingual-e5-small/` (กำหนดพาธเองสำหรับการติดตั้งแบบ Offline ได้ผ่าน `SANTAWORK_MODELS_DIR`) |
+| **โฟลเดอร์เก็บแคชในเครื่อง** | `~/.santawork/models/embeddinggemma-300m-ONNX/` (กำหนดพาธเองสำหรับการติดตั้งแบบ Offline ได้ผ่าน `SANTAWORK_MODELS_DIR`) |
 | **การทำงานบนเครื่องลูกข่าย (Follower)** | เครื่องที่ต่อเข้า **SantaWork Network (`#/network`)** ในฐานะลูกข่ายจะส่งคำขอไปประมวลผลที่เครื่อง **Master** (พร้อม `unload()` คืน RAM ในเครื่องตัวเอง) จึงไม่จำเป็นต้องโหลดหรือรันโมเดล ONNX บนเครื่องลูกข่าย |
 
 หากต้องการสั่งดาวน์โหลดโมเดล ONNX จาก Hugging Face มาเก็บไว้ล่วงหน้าทันทีตั้งแต่ขั้นตอนติดตั้ง (เช่น ก่อนพกโน้ตบุ๊กออกไปใช้งานแบบ Offline) รันคำสั่งนี้ได้ครับ:
@@ -77,6 +84,22 @@ SantaWork ใช้ **โมเดล ONNX เพียงตัวเดีย�
 ```sh
 .venv/bin/python -c "from dashboard.central.cpu_embedder import CpuEmbedder; CpuEmbedder().ensure_loaded()"
 ```
+
+#### ผลทดสอบ Benchmark ภาษาไทยและข้ามภาษา (CPU ONNX INT8 บนคลังข้อมูลจริง)
+
+ทดสอบบน `onnxruntime` (`CPUExecutionProvider`, `intra_op_num_threads=2`, `inter_op_num_threads=1`, `max_length=512`, ไฟล์ INT8 `model_quantized.onnx`) กับคลังข้อมูลใช้งานจริง **436 รายการ** (ความจำ Worker Memory **91 รายการ**, สกิลภาษาอังกฤษ **64 สกิล** และบล็อกซอร์สโค้ด **281 บล็อก** จาก 77 ไฟล์) ด้วย **คำถามภาษาไทย 80 ข้อ** (รวมคำสั่งภาษาไทยล้วนที่ไม่มีคำศัพท์ภาษาอังกฤษซ้อนทับเลย เพื่อวัดความแม่นยำของเวกเตอร์ความหมาย 100%):
+
+| โมเดล (ONNX INT8) | มิติ (Max Ctx) | ขนาดไฟล์ | Overall R@1 | Overall R@3 | MRR@10 | Memory R@1 (ไทย→อังกฤษ) | Skill R@1 (ไทยล้วน) | Code R@1 (ไทย→โค้ด) | Cosine Margin | Query p50 | Indexing |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`embeddinggemma-300m` (ค่าเริ่มต้น)** | **768 (2K)** | **315 MB** | **93.8%** | **100.0%** | **96.7%** | **100.0% (100%)** | **92.0%** | **85.0%** | **+0.126** | **77.7 ms** | **6.1 /s** |
+| `embeddinggemma-300m` (MRL-384d) | 384 (2K) | 315 MB | 91.3% | 96.3% | 94.5% | 96.7% (94.7%) | 92.0% | 80.0% | +0.108 | 77.7 ms | 6.1 /s |
+| `Xenova/bge-m3` | 1024 (8K) | 560 MB | 90.0% | 95.0% | 92.8% | 96.7% (94.7%) | 92.0% | 75.0% | +0.073 | 21.9 ms | 3.1 /s |
+| `onnx-community/gte-multilingual-base` | 768 (8K) | 341 MB | 78.8% | 92.5% | 85.8% | 83.3% (84.2%) | 84.0% | 60.0% | +0.052 | 7.4 ms | 8.4 /s |
+| `Snowflake/snowflake-arctic-embed-m-v2.0` | 768 (8K) | 313 MB | 76.3% | 86.3% | 83.1% | 86.7% (84.2%) | 80.0% | 50.0% | +0.070 | 7.9 ms | 4.3 /s |
+| `Xenova/multilingual-e5-large` | 1024 (512) | 552 MB | 67.5% | 88.8% | 78.5% | 83.3% (73.7%) | 60.0% | 50.0% | +0.011 | 23.3 ms | 3.1 /s |
+| `onnx-community/Qwen3-Embedding-0.6B-ONNX` | 1024 (32K) | 596 MB | 60.0% | 80.0% | 70.5% | 80.0% (68.4%) | 48.0% | 40.0% | +0.020 | 124.5 ms | 1.6 /s |
+| `Xenova/multilingual-e5-base` | 768 (512) | 282 MB | 56.3% | 75.0% | 66.4% | 63.3% (52.6%) | 52.0% | 40.0% | +0.004 | 7.3 ms | 9.6 /s |
+| `Xenova/multilingual-e5-small` (รุ่นเดิม) | 384 (512) | 129 MB | 55.0% | 73.8% | 65.9% | 70.0% (57.9%) | 52.0% | 30.0% | +0.001 | 3.2 ms | 19.7 /s |
 
 ### Boss harness ทั้ง 5 แบบ
 
@@ -172,7 +195,7 @@ node mods/claude-mod/dist/index.js wait <pipelineId> [<pipelineId> ...]
 
 ## บริการส่วนกลาง Built-in บน CPU 100%
 
-เซิร์ฟเวอร์ SantaWork รวมบริการส่วนกลางทั้งหมดไว้ในโปรเซสเดียวบน CPU ด้วย ONNX Runtime (`CPUExecutionProvider`, ดาวน์โหลดโมเดล `Xenova/multilingual-e5-small` อัตโนมัติเมื่อใช้ครั้งแรก) และเก็บฐานข้อมูล SQLite WAL ไว้ที่ `~/.santawork/central/*.db` **โดยไม่มีไฟล์ `.plist` หรือบริการ `launchd` แยก ไม่ต้องใช้ GPU และไม่มีระบบแจ้งเตือน Telegram**
+เซิร์ฟเวอร์ SantaWork รวมบริการส่วนกลางทั้งหมดไว้ในโปรเซสเดียวบน CPU ด้วย ONNX Runtime (`CPUExecutionProvider`, ดาวน์โหลดโมเดล `onnx-community/embeddinggemma-300m-ONNX` อัตโนมัติเมื่อใช้ครั้งแรก) และเก็บฐานข้อมูล SQLite WAL ไว้ที่ `~/.santawork/central/*.db` **โดยไม่มีไฟล์ `.plist` หรือบริการ `launchd` แยก ไม่ต้องใช้ GPU และไม่มีระบบแจ้งเตือน Telegram**
 
 - **Worker-Memory + Knowledge Gate & Memory Reorganizer:** จัดเก็บความจำของโปรเจกต์และคัดกรองข้อเสนอใหม่ ในหน้า **Brain → Memory (`#/memory`)** สามารถกด **Reorganize Memory** เพื่อดูตัวอย่างการจัดระเบียบแบบ dry-run และกด **Apply Reorganize** เพื่อบันทึกจริงพร้อมสำรองสแนปช็อต ตั้งเวลาอัตโนมัติหรือกู้คืนสแนปช็อตได้ใน **Settings (`#/settings`)**
 - **Skill-Resolver (`#/skills`):** จับคู่สกิลให้เหมาะกับงานแบบ JIT โดย **คลัง Central Skills เริ่มต้นว่างเปล่า (`0` skills, `0` injected stats)** และซิงก์เฉพาะเมื่อผู้ใช้สั่งแบบ opt-in เท่านั้น พร้อมปุ่ม **Clear Inject Stats** และ **Clear Central Skills** ในหน้า **Brain → Skills (`#/skills`)**

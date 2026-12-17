@@ -2,6 +2,13 @@
 
 > 🌐 **Language:** **English** | [ภาษาไทย](README.th.md)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776ab.svg?logo=python&logoColor=white)](dashboard/)
+[![TypeScript & JavaScript](https://img.shields.io/badge/TypeScript%20%7C%20JavaScript-Node.js%2020%2B-3178c6.svg?logo=typescript&logoColor=white)](mods/)
+[![Swift](https://img.shields.io/badge/Swift-macOS%20AppKit-f05138.svg?logo=swift&logoColor=white)](apps/macos/)
+[![Rust](https://img.shields.io/badge/Rust-Tauri%20v2-f97316.svg?logo=rust&logoColor=white)](apps/tauri/Cargo.toml)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-10b981.svg)](apps/desktop/README.md)
+
 **SantaWork** is built for developers who use multiple AI model providers and coding CLIs — such as **Claude**, **Codex**, **Antigravity (`agy`)**, **Muse**, and custom API providers — and want to match each task to the most suitable model while distributing or randomly drawing runs across customizable model pools (`fast` rotation and `pinned` job cards).
 
 - **Automatic Cross-Provider Model Switching & Smart Routing:** If a model hits a rate/quota limit or errors out mid-run, SantaWork automatically switches over to another provider's model in the pool so work keeps moving. An optional **Jev Auto-Picker** (`jev-1.13-free`, free by default) also classifies each task and routes it to the right specialized job card automatically.
@@ -67,11 +74,11 @@ SantaWork uses **one shared built-in ONNX embedding model** on CPU (`dashboard/c
 
 | Property | Details |
 |---|---|
-| **Hugging Face Repository** | [`Xenova/multilingual-e5-small`](https://huggingface.co/Xenova/multilingual-e5-small) (override via `SANTAWORK_EMBED_MODEL`) |
-| **Downloaded Files & Size** | `onnx/model_quantized.onnx` (~113 MB INT8 quantized graph; falls back to `onnx/model.onnx`) + `tokenizer.json` (~16 MB) — **~129 MB total** |
-| **Embedding Dimensions & Spec** | `384`-dim multilingual E5 vectors (`query: ` / `passage: ` asymmetric prefixes, attention-mask mean pooling + L2 normalization; supports English, Thai, multilingual prose, and source code) |
+| **Hugging Face Repository** | [`onnx-community/embeddinggemma-300m-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX) (override via `SANTAWORK_EMBED_MODEL`) |
+| **Downloaded Files & Size** | `onnx/model_quantized.onnx` + `onnx/model_quantized.onnx_data` (~295 MB INT8 quantized graph + external weights; falls back to `onnx/model.onnx`) + `tokenizer.json` (~19 MB) — **~315 MB total** |
+| **Embedding Dimensions & Spec** | `768`-dim EmbeddingGemma-300M vectors (`task: search result \| query: ` / `title: none \| text: ` asymmetric prefixes, `sentence_embedding` projection output + L2 normalization, `2,048`-token context; supports Matryoshka MRL truncation e.g. `SANTAWORK_EMBED_DIM=384` and automatic SQLite vector re-indexing on model/dimension upgrades) |
 | **Execution Engine** | `onnxruntime` strictly on CPU (`CPUExecutionProvider`, zero GPU/CUDA/Metal) + `tokenizers` |
-| **Local Cache Path** | `~/.santawork/models/multilingual-e5-small/` (override via `SANTAWORK_MODELS_DIR` for offline/pre-staged installs) |
+| **Local Cache Path** | `~/.santawork/models/embeddinggemma-300m-ONNX/` (override via `SANTAWORK_MODELS_DIR` for offline/pre-staged installs) |
 | **Network Follower Behavior** | Machines connected as **Followers** in **SantaWork Network (`#/network`)** delegate Central Service embeddings to the **Master** machine (`unload()`ing local RAM) and do not need to load or run the ONNX model locally |
 
 To pre-download the ONNX model during installation (for example, before taking a laptop offline):
@@ -79,6 +86,22 @@ To pre-download the ONNX model during installation (for example, before taking a
 ```sh
 .venv/bin/python -c "from dashboard.central.cpu_embedder import CpuEmbedder; CpuEmbedder().ensure_loaded()"
 ```
+
+#### Cross-Lingual & Thai Retrieval Benchmark (CPU ONNX INT8 on Production Corpus)
+
+Evaluated on `onnxruntime` (`CPUExecutionProvider`, `intra_op_num_threads=2`, `inter_op_num_threads=1`, `max_length=512`, INT8 `model_quantized.onnx`) across a real corpus of **436 passages** (**91** Worker Memories, **64** English Skills, **281** Code Chunks across 77 source files) and **80 Thai queries** (including pure-Thai queries with zero ASCII keyword overlap against English skills, memories, and source code):
+
+| ONNX INT8 Model | Dim (Max Ctx) | Disk Size | Overall R@1 | Overall R@3 | MRR@10 | Memory R@1 (TH→EN) | Skill R@1 (Pure TH) | Code R@1 (TH→Code) | Cosine Margin | Query p50 | Indexing |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`embeddinggemma-300m` (Default)** | **768 (2K)** | **315 MB** | **93.8%** | **100.0%** | **96.7%** | **100.0% (100%)** | **92.0%** | **85.0%** | **+0.126** | **77.7 ms** | **6.1 /s** |
+| `embeddinggemma-300m` (MRL-384d) | 384 (2K) | 315 MB | 91.3% | 96.3% | 94.5% | 96.7% (94.7%) | 92.0% | 80.0% | +0.108 | 77.7 ms | 6.1 /s |
+| `Xenova/bge-m3` | 1024 (8K) | 560 MB | 90.0% | 95.0% | 92.8% | 96.7% (94.7%) | 92.0% | 75.0% | +0.073 | 21.9 ms | 3.1 /s |
+| `onnx-community/gte-multilingual-base` | 768 (8K) | 341 MB | 78.8% | 92.5% | 85.8% | 83.3% (84.2%) | 84.0% | 60.0% | +0.052 | 7.4 ms | 8.4 /s |
+| `Snowflake/snowflake-arctic-embed-m-v2.0` | 768 (8K) | 313 MB | 76.3% | 86.3% | 83.1% | 86.7% (84.2%) | 80.0% | 50.0% | +0.070 | 7.9 ms | 4.3 /s |
+| `Xenova/multilingual-e5-large` | 1024 (512) | 552 MB | 67.5% | 88.8% | 78.5% | 83.3% (73.7%) | 60.0% | 50.0% | +0.011 | 23.3 ms | 3.1 /s |
+| `onnx-community/Qwen3-Embedding-0.6B-ONNX` | 1024 (32K) | 596 MB | 60.0% | 80.0% | 70.5% | 80.0% (68.4%) | 48.0% | 40.0% | +0.020 | 124.5 ms | 1.6 /s |
+| `Xenova/multilingual-e5-base` | 768 (512) | 282 MB | 56.3% | 75.0% | 66.4% | 63.3% (52.6%) | 52.0% | 40.0% | +0.004 | 7.3 ms | 9.6 /s |
+| `Xenova/multilingual-e5-small` (Legacy) | 384 (512) | 129 MB | 55.0% | 73.8% | 65.9% | 70.0% (57.9%) | 52.0% | 30.0% | +0.001 | 3.2 ms | 19.7 /s |
 
 ### Five Boss harnesses
 
@@ -177,7 +200,7 @@ node mods/claude-mod/dist/index.js wait <pipelineId> [<pipelineId> ...]
 
 ## Built-in CPU Central Services & clean Central Skills
 
-All Central Services run **100% built-in on CPU** inside the SantaWork server process (`dashboard/central/`, backed by SQLite databases under `~/.santawork/central/*.db`, using ONNX Runtime `CPUExecutionProvider` with `Xenova/multilingual-e5-small` downloaded on first use) — **zero external `launchd` `.plist` daemons, zero GPU requirement, and zero Telegram notifications**:
+All Central Services run **100% built-in on CPU** inside the SantaWork server process (`dashboard/central/`, backed by SQLite databases under `~/.santawork/central/*.db`, using ONNX Runtime `CPUExecutionProvider` with `onnx-community/embeddinggemma-300m-ONNX` downloaded on first use) — **zero external `launchd` `.plist` daemons, zero GPU requirement, and zero Telegram notifications**:
 
 - **Worker-Memory, Knowledge Gate & Memory Reorganizer:** store project knowledge and screen proposals in **Brain → Gate (`#/knowledge`)** and **Brain → Memory (`#/memory`)**. Run **Reorganize Memory** for a dry-run preview before applying, or schedule automatic runs and restore snapshots in **Settings (`#/settings`)**.
 - **Clean Central Skill-Resolver (`#/skills`):** starts completely empty (`0` skills, `0` injected stats) with opt-in sync only. **Brain → Skills (`#/skills`)** provides one-click **Clear Inject Stats** and **Clear Central Skills** actions.
