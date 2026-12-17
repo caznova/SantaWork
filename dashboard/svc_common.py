@@ -149,7 +149,7 @@ def central_role_info() -> dict:
         return {
             "role": "master",
             "storage_role": "host",
-            "role_label": "Storage Host · คนเก็บข้อมูลกลาง",
+            "role_label": "Storage Host · Central store",
             "host_name": self_name,
             "host_node_id": st.get("node_id"),
             "host_url": st.get("advertise_url"),
@@ -167,7 +167,7 @@ def central_role_info() -> dict:
         return {
             "role": "peer",
             "storage_role": "client",
-            "role_label": f"Client · ขอใช้จาก {host_name}",
+            "role_label": f"Client · Uses {host_name}",
             "host_name": host_name,
             "host_node_id": master_id or None,
             "host_url": st.get("master_url"),
@@ -176,7 +176,7 @@ def central_role_info() -> dict:
     return {
         "role": "standalone",
         "storage_role": "local",
-        "role_label": "Local Storage · เก็บในเครื่องนี้",
+        "role_label": "Local Storage · Stored on this machine",
         "host_name": self_name,
         "host_node_id": st.get("node_id"),
         "host_url": st.get("advertise_url"),

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import importlib.util
-import io
 import json
 import os
 import re
@@ -27,31 +26,29 @@ class PoolCatalogProviderTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
-        (self.home / ".claude").mkdir(parents=True)
-        (self.home / ".claude" / "settings.json").write_text(json.dumps({
-            "env": {"ANTHROPIC_BASE_URL": "https://gateway.example", "ANTHROPIC_AUTH_TOKEN": "test"},
-        }))
-        self.config = self.root / "santaclaude.json"
+        self.addCleanup(self.tmp.cleanup)
+        self.config = self.root / "santawork.json"
         self.config.write_text(json.dumps({
-            "mode_routes": {"fast": {"rotation": [{"provider": "glm", "model": "glm-5.3-flash", "weight": 1}]}},
+            "mode_routes": {"fast": {"rotation": [{"provider": "a", "model": "glm-5.3-flash", "weight": 1}]}},
         }))
-        self.old = (srv.CONFIG_PATH, srv._catalog_cache.copy(), Path.home)
-        srv.CONFIG_PATH = self.config
-        srv._catalog_cache.update(at=0.0, data=None)
-        self._home = patch("pathlib.Path.home", return_value=self.home)
-        self._home.start()
+        for patcher in (
+            patch.dict(os.environ, {"HOME": str(self.home), "SANTAWORK_HOME": str(self.home / ".santawork")}),
+            patch.multiple(srv, CONFIG_PATH=self.config, POOL_HISTORY_PATH=self.root / "pool-changes.jsonl",
+                           _catalog_cache={}, _refresh_next_fast=lambda: None, _trigger_mesh_sync=lambda _: None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-    def tearDown(self) -> None:
-        self._home.stop()
-        srv.CONFIG_PATH, srv._catalog_cache, _ = self.old
-        self.tmp.cleanup()
+    def set_gateway_models(self, models: list[str]) -> None:
+        cfg = json.loads(self.config.read_text())
+        cfg["custom_providers"] = [{"id": "a", "base_url": "https://gateway.example", "models": models}]
+        self.config.write_text(json.dumps(cfg))
 
     def test_gateway_catalog_uses_a_provider_and_prefix_subgroup(self) -> None:
         ids = ["glm/glm-5.3-flash", "vercel/xai/grok-4.7", "xai/grok-4.7-mini", "mmg/some-model", "plain-model",
                "remote2-mlxserve/Qwen3.8-Flash-Next-Uncensored-MLX-Serve-4bit", "ucllm/Qwen3.8-32B-Instruct"]
-        payload = {"data": [{"id": model} for model in ids]}
-        with patch.object(srv.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(payload).encode())):
-            catalog = srv.model_catalog()
+        self.set_gateway_models(ids)
+        catalog = srv.model_catalog()
         items = catalog["swarm"]
         self.assertEqual([(m["id"], m["pool_provider"], m["subgroup"]) for m in items], [
             ("glm/glm-5.3-flash", "a", "glm"),
@@ -81,13 +78,11 @@ class PoolCatalogProviderTests(unittest.TestCase):
         ]
         ids = [*pinned_ids, "openrouter/google/gemini-test",
                "cx/gpt-6-astra", "ucllm/Qwen3.8-32B-Instruct-MLX", "cx/shared-model", "other/shared-model", "plain-model"]
-        payload = json.dumps({"data": [{"id": mid} for mid in ids]}).encode()
+        self.set_gateway_models(ids)
         with patch.object(srv.svc_chat, "load_chat_hidden_models", return_value=set()), \
-                patch.object(srv, "cli_catalog", return_value=([], [])), \
-                patch.object(srv.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as fetch:
+                patch.object(srv, "cli_catalog", return_value=([], [])):
             catalog = srv._fetch_model_catalog()
         self.assertIsNone(catalog["error"])
-        self.assertTrue(fetch.call_args.args[0].full_url.endswith("/v1/models"))
         items = {m["id"]: m for m in catalog["swarm"]}
         entries = []
         for mid in pinned_ids:
@@ -103,7 +98,7 @@ class PoolCatalogProviderTests(unittest.TestCase):
         self.assertEqual(items["ucllm/Qwen3.8-32B-Instruct-MLX"]["model"], "ucllm/Qwen3.8-32B-Instruct-MLX")
         for mid in ("cx/shared-model", "other/shared-model", "plain-model"):
             self.assertEqual(items[mid]["model"], mid)
-        self.assertTrue(items["vercel/anthropic/claude-test"]["pi_only"])
+        self.assertFalse(items["vercel/anthropic/claude-test"]["pi_only"])
         self.assertTrue(items["vercel/anthropic/claude-test"]["usable"])
         self.assertEqual(catalog["claude"], [])
 
@@ -127,29 +122,27 @@ class PoolCatalogProviderTests(unittest.TestCase):
         kept = ["cc/claude-opus-5.5", "normal/jeveux-chat", "vercel/openai/gpt-5.5"]
         ids = kept + ["mmf/mimo-auto", "vercel/alibaba/qwen3-max", "oc/jev-1.13-free",
                       "vercel/typesafe-ai/jev", "other/JEV-2", "jev"]
-        payload = json.dumps({"data": [{"id": mid} for mid in ids]}).encode()
+        self.set_gateway_models(ids)
         with patch.object(srv.svc_chat, "CHAT_HIDDEN_MODELS_PATH", hidden, create=True), \
-                patch.object(srv, "cli_catalog", return_value=([], [])), \
-                patch.object(srv.urllib.request, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(payload)):
+                patch.object(srv, "cli_catalog", return_value=([], [])):
             self.assertEqual([m["id"] for m in srv.model_catalog()["swarm"]], kept)
             hidden.write_text('{"hidden": []}')
             self.assertEqual([m["id"] for m in srv.model_catalog()["swarm"]], kept)
-            srv._catalog_cache.update(at=0.0, data=None)
+            srv.invalidate_model_catalog()
             self.assertEqual([m["id"] for m in srv.model_catalog()["swarm"]],
                              sorted(kept + ["mmf/mimo-auto", "vercel/alibaba/qwen3-max"]))
 
     def test_catalog_unavailable_hidden_file(self) -> None:
         hidden = self.root / "chat_hidden_models.json"
         ids = ["mmf/mimo-auto", "normal/model"]
-        payload = json.dumps({"data": [{"id": mid} for mid in ids]}).encode()
+        self.set_gateway_models(ids)
         for contents in (None, "{", "[]", '{"hidden": "model"}', '{"hidden": ["model", 1]}'):
             with self.subTest(contents=contents):
                 if contents is not None:
                     hidden.write_text(contents)
-                srv._catalog_cache.update(at=0.0, data=None)
+                srv.invalidate_model_catalog()
                 with patch.object(srv.svc_chat, "CHAT_HIDDEN_MODELS_PATH", hidden, create=True), \
                         patch.object(srv, "cli_catalog", return_value=([], [])), \
-                        patch.object(srv.urllib.request, "urlopen", return_value=io.BytesIO(payload)), \
                         self.assertLogs(srv.svc_chat.logger, level="WARNING") as logs:
                     catalog = srv.model_catalog()
                 self.assertIsNone(catalog["error"])
@@ -170,10 +163,9 @@ class PoolCatalogProviderTests(unittest.TestCase):
         ids = chat + non_chat
         hidden = self.root / "chat_hidden_models.json"
         hidden.write_text('{"hidden": []}')
-        payload = json.dumps({"data": [{"id": mid} for mid in ids]}).encode()
+        self.set_gateway_models(ids)
         with patch.object(srv.svc_chat, "CHAT_HIDDEN_MODELS_PATH", hidden, create=True), \
-                patch.object(srv, "cli_catalog", return_value=([], [])), \
-                patch.object(srv.urllib.request, "urlopen", return_value=io.BytesIO(payload)):
+                patch.object(srv, "cli_catalog", return_value=([], [])):
             pool_ids = [m["id"] for m in srv.model_catalog()["swarm"]]
             chat_ids = [m["id"] for m in srv.svc_chat.filter_chat_models([{"id": mid} for mid in ids])]
         self.assertEqual(pool_ids, sorted(chat))
@@ -187,10 +179,13 @@ class PoolCatalogProviderTests(unittest.TestCase):
                 "fast": {"rotation": [{"provider": "agy", "model": "gemini-4-argon"}]},
                 "pinned": {"cards": [{"title": "rca", "names": [{"name": "rca"}], "models": [
                     {"provider": "agy", "model": "claude-opus-5-5"},
-                    {"provider": "muse", "model": "muse-wonder-1.0"}]}]},
+                    {"provider": "muse", "model": "muse-wonder-1.0"},
+                    {"provider": "codex", "model": "unlisted-high"}]}]},
             },
         }))
         with patch.object(srv, "_cli_path", return_value="/usr/bin/mock-cli"), \
+                patch.object(srv.provider_gateway, "discover_claude_models", return_value=[("opus", "Opus")]), \
+                patch.object(srv.provider_gateway, "discover_codex_models", return_value=[("gpt-high", "GPT High")]), \
                 patch.object(srv, "_agy_cli_models", return_value=({"gemini-4-argon-high": "Gemini 4 Argon (High)"}, None)):
             clis, errors = srv.cli_catalog()
         self.assertEqual(errors, [])
@@ -203,13 +198,17 @@ class PoolCatalogProviderTests(unittest.TestCase):
         self.assertEqual(rows["agy/claude-opus-5-5"]["model"], "claude-opus-5-5")
         self.assertEqual(srv.base_model(rows["agy/claude-opus-5-5"]["model"], "agy"), "claude-opus-5-5")
         self.assertEqual(rows["muse/muse-wonder-1.0-low"]["pool_provider"], "muse")
+        self.assertEqual(rows["claude/opus"]["label"], "Opus")
+        self.assertEqual(rows["codex/gpt-high"]["label"], "GPT High")
+        self.assertEqual(rows["codex/unlisted-high"]["model"], "unlisted-high")
+        self.assertEqual(srv.base_model("gpt-high", "codex"), "gpt-high")
         for m in clis:
             self.assertEqual(m["pool_provider"], m["provider"])
-            self.assertIn(m["pool_provider"], ("agy", "muse"))
+            self.assertIn(m["pool_provider"], ("agy", "muse", "claude", "codex"))
             self.assertTrue(m["usable"])
             self.assertNotIn("/", m["model"])  # CLI ids are plain names, never 9router "provider/model" ids
 
-    def test_pool_config_read_normalizes_gateway_provider_without_writing(self) -> None:
+    def test_pool_config_read_preserves_gateway_provider_without_writing(self) -> None:
         before = self.config.read_bytes()
         self.assertEqual(srv.read_pool_config()["fast"][0]["provider"], "a")
         self.assertEqual(self.config.read_bytes(), before)
@@ -228,24 +227,27 @@ class PoolCatalogProviderTests(unittest.TestCase):
             thread.join(timeout=2)
         self.assertEqual(self.config.read_bytes(), before)
 
-    def test_save_normalizes_gateway_provider_and_rejects_normalized_duplicates(self) -> None:
+    def test_save_preserves_custom_provider_ids_and_rejects_duplicate_models(self) -> None:
+        cfg = json.loads(self.config.read_text())
+        cfg["custom_providers"] = [{"id": "glm", "base_url": "https://gateway.example", "models": ["glm-5.3-flash"]}]
+        self.config.write_text(json.dumps(cfg))
         base = srv.read_pool_config()["hash"]
         code, result = srv.write_pools({
             "fast": [{"provider": "glm", "model": "glm-5.3-flash", "weight": 1}],
         }, base, "save")
         self.assertEqual(code, 200, result)
         saved = json.loads(self.config.read_text())
-        self.assertEqual(saved["mode_routes"]["fast"]["rotation"][0]["provider"], "a")
+        self.assertEqual(saved["mode_routes"]["fast"]["rotation"][0]["provider"], "glm")
 
         base = srv.read_pool_config()["hash"]
         code, result = srv.write_pools({
             "fast": [
-                {"provider": "a", "model": "glm-5.3-flash", "weight": 1},
+                {"provider": "glm", "model": "glm-5.3-flash", "weight": 1},
                 {"provider": "glm", "model": "glm-5.3-flash", "weight": 2},
             ],
         }, base, "save")
         self.assertEqual(code, 400)
-        self.assertTrue(any("duplicated after provider normalization" in error for error in result["errors"]), result)
+        self.assertTrue(any("listed twice" in error for error in result["errors"]), result)
 
 
 if __name__ == "__main__":

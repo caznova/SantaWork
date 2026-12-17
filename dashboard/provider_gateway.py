@@ -22,7 +22,7 @@ else:
     import svc_common
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
-NATIVE_PROVIDERS = ("agy", "muse", "claude")
+NATIVE_PROVIDERS = ("agy", "muse", "claude", "codex")
 CLAUDE_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "opus", "sonnet", "fable", "haiku")
 CODEX_FALLBACK_MODELS = ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
                         "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna")
@@ -51,7 +51,7 @@ def discover_codex_models(home: Path | None = None) -> list[tuple[str, str]]:
     except (OSError, ValueError):
         pass
     return list(dict.fromkeys(found)) or [(m, f"{m} (Codex Subscription)") for m in CODEX_FALLBACK_MODELS]
-API_FORMATS = {"openai-completions": "openai-completions", "openai-responses": "openai-responses",
+API_FORMATS = {"auto": "auto", "openai-completions": "openai-completions", "openai-responses": "openai-responses",
                "anthropic-messages": "anthropic-messages", "openai": "openai-completions",
                "anthropic": "anthropic-messages"}
 
@@ -677,7 +677,7 @@ def trigger_auto_reload_async(config_path, provider_id=None, on_change=None) -> 
     threading.Thread(target=run, daemon=True).start()
 
 
-def handle(config_path, action, body):
+def handle(config_path, action, body, *, on_change=None):
     if action not in ("save", "delete", "test", "discover-models", "set-ignored"):
         return 404, {"error": "unknown provider action"}
     provider_id = body.get("id")
@@ -690,10 +690,8 @@ def handle(config_path, action, body):
             if res.get("pool_changes"):
                 bump.append("cards")
             mesh_config_sync.trigger_sync_async(config_path=config_path, bump_sections=tuple(bump))
-            # ponytail: only providers saved without models are auto-discovered; upstream also reloads on every
-            # create/periodically (start_auto_reload) - add once the pool catalog listens to on_change.
-            if action == "save" and not (res.get("provider") or {}).get("models"):
-                trigger_auto_reload_async(config_path, provider_id=provider_id)
+            if action == "save" and (res.get("created") or not (res.get("provider") or {}).get("models")):
+                trigger_auto_reload_async(config_path, provider_id=provider_id, on_change=on_change)
         return code, res
     with svc_common.CONFIG_LOCK:
         cfg = svc_common.read_json(config_path)

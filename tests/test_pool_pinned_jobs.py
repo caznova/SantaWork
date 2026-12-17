@@ -30,7 +30,7 @@ _tmp_home = tempfile.TemporaryDirectory()
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "dashboard" / "server.py"
-REPO_DEFAULTS = ROOT / "config" / "santaclaude-default.json"
+REPO_DEFAULTS = ROOT / "config" / "santawork-default.json"
 APP_JS = ROOT / "dashboard" / "v2" / "static" / "app.js"
 POOL_JS = ROOT / "dashboard" / "v2" / "static" / "tabs" / "pool.js"
 POOL_CSS = ROOT / "dashboard" / "v2" / "static" / "tabs" / "pool.css"
@@ -83,8 +83,8 @@ class _PinnedBase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        self.config = root / "santaclaude.json"
-        self.defaults = root / "santaclaude-default.json"
+        self.config = root / "santawork.json"
+        self.defaults = root / "santawork-default.json"
         self.hist = root / "pool-changes.jsonl"
         self.agy_models: set[str] | None = set(DEFAULT_AGY_LISTING)
         for name, value in (
@@ -92,6 +92,7 @@ class _PinnedBase(unittest.TestCase):
             ("DEFAULT_POOLS_PATH", self.defaults),
             ("POOL_HISTORY_PATH", self.hist),
             ("_refresh_next_fast", lambda: None),
+            ("_trigger_mesh_sync", lambda _: None),
             ("agy_listed_models", lambda: self.agy_models),
         ):
             patcher = mock.patch.object(srv, name, value, create=True)
@@ -214,9 +215,10 @@ class ReadPinnedTests(_PinnedBase):
         self.assertEqual(srv.read_pool_config()["hash"], srv._cfg_hash(self.config.read_bytes()))
         self.assertFalse((ROOT / "config" / "model_benchmarks.json").exists())
 
-    def test_repo_defaults_hold_base_names_and_match_santaclaude_default_schema(self) -> None:
+    def test_repo_defaults_hold_base_names_and_match_santawork_default_schema(self) -> None:
         self.assertFalse((ROOT / "config" / "model_pools.default.json").exists())
         d = json.loads(REPO_DEFAULTS.read_text(encoding="utf-8"))
+        self.assertEqual(d["jev"]["provider"], "opencode")
         routes = d["mode_routes"]
         self.assertEqual(routes["enabled"], ["fast", "pinned"])
         self.assertEqual(routes["fast"]["effort"], "medium")
@@ -679,7 +681,7 @@ class ResetPinnedTests(_PinnedBase):
         self.assertEqual(routes["enabled"], ["pinned"])
         self.assertEqual([c["title"] for c in routes["pinned"]["cards"]], ["art"])
 
-    def test_reset_restores_santaclaude_default_cards_and_fast_effort(self) -> None:
+    def test_reset_restores_santawork_default_cards_and_fast_effort(self) -> None:
         self.write_cfg(_config({"cards": []}, enabled=["pinned"], fast_effort="high"))
         self.defaults.write_text(REPO_DEFAULTS.read_text(encoding="utf-8"), encoding="utf-8")
         code, res = srv.reset_pools(srv.read_pool_config()["hash"])
@@ -1364,11 +1366,11 @@ class TestV2PoolCards(unittest.TestCase):
         self.assertEqual(self.c.get("default_boss_selects"), 0)
         self.assertEqual(self.c.get("default_pinned_links"), ["Default Pinned → Agents & Mail"])
         privacy = self.c.get("jev_privacy") or ""
-        self.assertIn("api.typesafe.ai", privacy)
+        self.assertIn("configured decision model", privacy)
         self.assertIn("first 500 characters", privacy)
-        self.assertIn("If Jev is unavailable", self.c.get("jev_fallback") or "")
+        self.assertIn("If the decision model is unavailable", self.c.get("jev_fallback") or "")
         warns = self.c.get("jev_bare_warn") or []
-        self.assertTrue(warns and all("Jev sees only the name" in w for w in warns), self.c)
+        self.assertTrue(warns and all("Decision model sees only the name" in w for w in warns), self.c)
         self.assertEqual(self.c.get("after_untick_fast"), ["fast=0", "pinned=1"])
         self.assertTrue(self.c.get("pinned_tick_disabled"), self.c)
         self.assertEqual(self.c.get("after_untick_pinned"), ["fast=0", "pinned=1"])

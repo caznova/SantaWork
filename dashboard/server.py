@@ -20,6 +20,7 @@ import atexit
 import contextlib
 import copy
 import hashlib
+import http.client
 import http.server
 import json
 import logging
@@ -2406,9 +2407,16 @@ DEFAULT_SWARM_CLI = "maki"
 _pool_lock = svc_common.CONFIG_LOCK
 CATALOG_ERROR_TTL = 30
 _agy_cache: dict = {"key": None, "models": None, "error": None}
-
-
+NON_CHAT = svc_chat.NON_CHAT_MODELS
 WORKER_CLIS = provider_gateway.NATIVE_PROVIDERS
+
+
+def claude_cli_denied(model: str, provider: str = "") -> bool:
+    return False
+
+
+def cli_usable(model: str, provider: str = "", default_cli: str = DEFAULT_SWARM_CLI) -> bool:
+    return not claude_cli_denied(model, provider)
 
 
 # muse has no command that lists (or validates) its catalog, and wonder ids are not even in its binary:
@@ -2507,8 +2515,12 @@ def cli_catalog() -> tuple[list[dict], list[str]]:
             models[("muse", f"{m}-{effort}")] = f"{m} ({effort.capitalize()})"
     if not _cli_path("muse"):
         errors.append("muse: not installed")
-    for m in provider_gateway.CLAUDE_MODELS:
-        models[("claude", m)] = m
+    for cli, discover in (("claude", provider_gateway.discover_claude_models),
+                          ("codex", provider_gateway.discover_codex_models)):
+        if _cli_path(cli):
+            models.update({(cli, mid): label for mid, label in discover()})
+        else:
+            errors.append(f"{cli}: not installed")
     try:
         bootstrap_config(CONFIG_PATH)
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -2525,17 +2537,57 @@ def cli_catalog() -> tuple[list[dict], list[str]]:
              for (cli, m), label in sorted(models.items())], errors)
 
 
+_catalog_lock = threading.Lock()
+_catalog_cache: dict = {}
+
+
 def model_catalog() -> dict:
-    clis, cli_errors = cli_catalog()
+    bootstrap_config(CONFIG_PATH)
     try:
-        swarm = [{"id": f"{p['id']}/{model}", "provider": p["id"], "pool_provider": p["id"],
-                  "model": model, "label": model, "usable": True}
-                 for p in provider_gateway.custom_providers(CONFIG_PATH) if p.get("enabled", True)
-                 for model in svc_chat._active_models(p)]
+        stat = CONFIG_PATH.stat()
+        key = (CONFIG_PATH, stat.st_ino, stat.st_mtime_ns)
+    except OSError:
+        key = (CONFIG_PATH,)
+    with _catalog_lock:
+        cached = _catalog_cache.get("data")
+        if cached is not None and key == _catalog_cache.get("key"):
+            ttl = CATALOG_ERROR_TTL if cached["error"] or cached["cli_errors"] else 300
+            if time.monotonic() - _catalog_cache["at"] < ttl:
+                return cached
+        generation = _catalog_cache.get("generation", 0)
+    data = _fetch_model_catalog()
+    with _catalog_lock:
+        if generation == _catalog_cache.get("generation", 0):
+            _catalog_cache.update(key=key, at=time.monotonic(), data=data)
+    return data
+
+
+def invalidate_model_catalog() -> None:
+    with _catalog_lock:
+        _catalog_cache.update(data=None, generation=_catalog_cache.get("generation", 0) + 1)
+
+
+def _fetch_model_catalog() -> dict:
+    clis, cli_errors = cli_catalog()
+    swarm, error = [], None
+    try:
+        hidden = svc_chat.load_chat_hidden_models()
+        for provider in provider_gateway.custom_providers(CONFIG_PATH):
+            if not provider.get("enabled", True):
+                continue
+            pid = provider["id"]
+            for model in sorted(provider["models"]):
+                if model in hidden or f"{pid}/{model}" in hidden or NON_CHAT.search(model):
+                    continue
+                subgroup = model.partition("/")[0] if pid == "a" and "/" in model else ""
+                swarm.append({"id": model if pid == "a" else f"{pid}/{model}",
+                              "provider": subgroup if pid == "a" else pid, "pool_provider": pid,
+                              "subgroup": subgroup, "model": model, "label": model,
+                              "usable": cli_usable(model, pid), "pi_only": claude_cli_denied(model, pid)})
     except (OSError, ValueError):
-        return {"swarm": [], "clis": clis, "cli_errors": cli_errors, "error": "Cannot read custom providers"}
+        error = "Cannot read custom providers"
     return {"swarm": swarm, "claude": [], "clis": clis, "cli_errors": cli_errors,
-            "error": None, "fetched_at": time.time()}
+            "error": error, "fetched_at": time.time()}
 
 
 def _normalise_pool_provider(provider: object) -> str:
@@ -2691,17 +2743,23 @@ def _cfg_hash(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+def _resolve_pool_cli(name: str, cfg: dict) -> str | None:
+    return _cli_path(name, cfg)
+
+
 def read_pool_config() -> dict:
     bootstrap_config(CONFIG_PATH)
     raw = CONFIG_PATH.read_bytes()
     cfg = json.loads(raw)
     pools = _normalise_pool_config(_pools_from_cfg(cfg))
     pinned = _pinned_view(cfg)
+    resolved = {cli: _resolve_pool_cli(cli, cfg) or "" for cli in DEFAULT_SWARM_CLIS}
     return {**pools, "default_cli": _default_cli_from_cfg(cfg), "fast_effort": _fast_effort_from_cfg(cfg),
-            "pi_found": bool(_cli_path("pi", cfg)),
-            "maki_found": bool(_cli_path("maki", cfg)),
+            **{f"{cli}_found": bool(path) for cli, path in resolved.items()},
+            "claude_found": bool(_resolve_pool_cli("claude", cfg)),
+            "codex_found": bool(_resolve_pool_cli("codex", cfg)),
             "cli_paths": _cli_paths_from_cfg(cfg),
-            "resolved_cli_paths": {"pi": _cli_path("pi", cfg) or "", "maki": _cli_path("maki", cfg) or ""},
+            "resolved_cli_paths": resolved,
             "enabled": _enabled_from_cfg(cfg), "pinned": pinned,
             "pinned_labels": _card_labels(pinned.get("cards") or []),
             "hash": _cfg_hash(raw), "defaults_available": DEFAULT_POOLS_PATH.exists()}
@@ -3227,8 +3285,23 @@ def write_pools(pools: dict, base_hash: str, action: str, pinned: object = None,
         POOL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(POOL_HISTORY_PATH, "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": time.time(), "action": action, "changes": changes}) + "\n")
-    _refresh_next_fast()
+    _on_mesh_config_applied(("cards",))
+    _trigger_mesh_sync(("cards",))
     return 200, {"status": "ok", "changes": changes, "deduped": deduped, "config": read_pool_config()}
+
+
+def _trigger_mesh_sync(sections: tuple[str, ...]) -> None:
+    try:
+        import mesh_config_sync
+        mesh_config_sync.trigger_sync_async(config_path=CONFIG_PATH, bump_sections=sections)
+    except Exception:
+        logging.getLogger(__name__).debug("Mesh sync trigger failed", exc_info=True)
+
+
+def _on_mesh_config_applied(sections) -> None:
+    invalidate_model_catalog()
+    if "cards" in sections:
+        _refresh_next_fast()
 
 
 def write_default_pinned(data: dict) -> tuple[int, dict]:
@@ -3242,19 +3315,24 @@ def write_default_pinned(data: dict) -> tuple[int, dict]:
         cfg = json.loads(CONFIG_PATH.read_bytes())
         routes = cfg.setdefault("mode_routes", {})
         block = routes.get("pinned") if isinstance(routes.get("pinned"), dict) else {}
-        labels = _card_labels(block.get("cards") if isinstance(block.get("cards"), list) else [])
+        labels = _card_labels(_cards_from_block(block))
         if clean_val is not None and clean_val not in labels:
             return 400, {"status": "error", "errors": [f"unknown pinned card {clean_val!r}"], "cards": labels}
         old = block.get("default_boss")
-        block["default_boss"] = clean_val
-        routes["pinned"] = block
-        svc_common.write_json(CONFIG_PATH, cfg)
-        POOL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(POOL_HISTORY_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "action": "default-pinned",
-                                "changes": [f"pinned: default_pinned {old or 'none'} -> {clean_val or 'none'}"]}) + "\n")
+        changes = []
+        if old != clean_val:
+            block["default_boss"] = clean_val
+            routes["pinned"] = block
+            svc_common.write_json(CONFIG_PATH, cfg)
+            changes = [f"pinned: default_pinned {old or 'none'} -> {clean_val or 'none'}"]
+            POOL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(POOL_HISTORY_PATH, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": time.time(), "action": "default-pinned", "changes": changes}) + "\n")
         digest = _cfg_hash(CONFIG_PATH.read_bytes())
-    return 200, {"status": "ok", "default_pinned": clean_val, "cards": labels, "hash": digest}
+    if changes:
+        invalidate_model_catalog()
+        _trigger_mesh_sync(("cards",))
+    return 200, {"status": "ok", "default_pinned": clean_val, "cards": labels, "hash": digest, "changes": changes}
 
 
 def copy_to_clipboard(text: str) -> bool:
@@ -3347,26 +3425,35 @@ def _next_pick_fingerprint() -> tuple:
     return tuple(fingerprint)
 
 
+def _probe_central_services() -> None:
+    for service, endpoint in (("code-index", "/health"), ("skill-resolver", "/health"),
+                              ("worker-memory", "/healthz")):
+        start = time.monotonic()
+        result = {"status": "offline"}
+        try:
+            code, health = svc_common.get_central_manager().handle_http(service, "GET", endpoint, {}, None)
+            result["code"] = code
+            if 200 <= code < 300:
+                result["status"] = "online"
+                if isinstance(health, dict) and health.get("mode"):
+                    result["mode"] = health["mode"]
+            else:
+                message = (health.get("error") or health.get("message")) if isinstance(health, dict) else None
+                result["error"] = str(message or f"HTTP {code}")
+        except Exception as exc:
+            result["error"] = str(exc)
+        result["latency_ms"] = round((time.monotonic() - start) * 1000)
+        _cached_services[service.replace("-", "_")] = result
+
+
 def _poll_services_once(previous: tuple | None, refreshed_at: float) -> tuple:
+    _probe_central_services()
     fingerprint = _next_pick_fingerprint()
     now = time.monotonic()
     # Cooldowns can expire without a file write; also bound staleness after CLI failures.
     if fingerprint != previous or now - refreshed_at >= 300:
         _refresh_next_fast()  # retains the existing five-second subprocess timeout
         previous, refreshed_at = fingerprint, now
-    for service, endpoint in (("code-index", "/health"), ("skill-resolver", "/health"),
-                              ("worker-memory", "/healthz")):
-        start = time.monotonic()
-        result = {"status": "offline"}
-        try:
-            mgr = svc_common.get_central_manager()
-            code, health = mgr.handle_http(service, "GET", endpoint, {}, None)
-            result.update(status="online" if code == 200 else "offline", code=code,
-                          mode=health.get("mode", "builtin-cpu"), role="master" if mgr.is_master() else "peer")
-        except Exception:
-            logging.getLogger(__name__).debug("Central health probe failed", exc_info=True)
-        result["latency_ms"] = round((time.monotonic() - start) * 1000)
-        _cached_services[service.replace("-", "_")] = result
     return previous, refreshed_at
 
 
@@ -3563,6 +3650,8 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
         return
 
     def end_headers(self) -> None:
+        if getattr(self, "_proxied_response", False):
+            return super().end_headers()
         # static files: always revalidate (Last-Modified → 304), so a deploy never pairs new HTML with a cached old JS
         if self.path.startswith(("/v2api/", "/api/")) or self.path.split("?", 1)[0] in ("/", "/index.html"):
             self.send_header("Cache-Control", "no-store")
@@ -3708,25 +3797,138 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
             raise ValueError("expected a JSON object")
         return body
 
+    def _is_loopback_client(self) -> bool:
+        return remote_access.is_loopback(self.client_address[0], self.headers)
+
+    def _is_mesh_p2p(self, path: str) -> bool:
+        return svc_mesh is not None and (
+            path in ("/api/mesh/accept-join", "/api/mesh/topology-sync", "/api/mesh/ping", "/api/mesh/config-sync")
+            or (path == "/api/mesh/set-master" and bool(remote_access.bearer(self.headers))))
+
+    def _is_mesh_central_forward(self, path: str) -> bool:
+        return (path.startswith("/api/central/") and "X-SantaWork-Mesh-Forward" in self.headers
+                and bool(token := remote_access.bearer(self.headers))
+                and remote_access.matches(token, getattr(svc_common.get_central_manager(), "_mesh_token", None)))
+
+    def _is_mesh_dashboard_proxy(self) -> bool:
+        return (svc_mesh is not None and self.headers.get("X-SantaWork-Mesh-Proxy") == "1"
+                and remote_access.matches(remote_access.bearer(self.headers), svc_mesh.get_manager().secret))
+
+    _MESH_NODE_RE = re.compile(r"/mesh-node/([A-Za-z0-9][A-Za-z0-9._-]{0,63})(/.*)?")
+
+    def _proxy_mesh_node(self, method: str, parsed_url) -> bool:
+        match = self._MESH_NODE_RE.fullmatch(parsed_url.path)
+        if self.headers.get("X-SantaWork-Mesh-Proxy-Hop") or self._is_mesh_dashboard_proxy():
+            self._reject_before_body(508, {"error": "mesh proxy hop limit exceeded"})
+            return True
+        if not match or svc_mesh is None:
+            self._reject_before_body(404, {"error": "unknown mesh node"})
+            return True
+        node_id, subpath = match.groups()
+        path = subpath or "/"
+        decoded = urllib.parse.unquote(path)
+        if (decoded.startswith("//") or "\\" in decoded or any(ord(c) < 32 for c in decoded)
+                or any(part in (".", "..") for part in decoded.split("/"))):
+            self._reject_before_body(400, {"error": "invalid mesh proxy path"})
+            return True
+        mgr = svc_mesh.get_manager()
+        target, error = mgr.resolve_peer_url(node_id)
+        if error or not target:
+            self._reject_before_body(404, {"error": error or "unknown mesh node"})
+            return True
+        prefix = f"/mesh-node/{node_id}"
+        query = f"?{parsed_url.query}" if parsed_url.query else ""
+        if method == "GET" and (subpath is None or (target == "self" and path in ("/", "/index.html"))):
+            self.send_response(302)
+            self.send_header("Location", ("/" if target == "self" else prefix + "/") + query)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        if target == "self":
+            self.path = path + query
+            return False
+
+        upstream = urllib.parse.urlsplit(target)
+        if (upstream.scheme not in ("http", "https") or not upstream.hostname or upstream.username is not None
+                or upstream.path or upstream.query or upstream.fragment or not mgr.secret):
+            self._reject_before_body(502, {"error": "invalid mesh peer address"})
+            return True
+        body = None if method == "GET" else self._raw_body()
+        headers = {key: self.headers[key] for key in ("Accept", "Content-Type", "If-Modified-Since", "If-None-Match", "Range")
+                   if key in self.headers}
+        headers.update({"Authorization": f"Bearer {mgr.secret}", "X-SantaWork-Mesh-Proxy": "1",
+                        "X-SantaWork-Mesh-Proxy-Hop": "1"})
+        connect = http.client.HTTPSConnection if upstream.scheme == "https" else http.client.HTTPConnection
+        with contextlib.closing(connect(upstream.hostname, upstream.port, timeout=45)) as conn:
+            try:
+                conn.request(method, path + query, body, headers)
+                with conn.getresponse() as response:
+                    self._write_upstream(response, prefix, target, path)
+            except (OSError, http.client.HTTPException):
+                if getattr(self, "_proxied_response", False):
+                    self.close_connection = True
+                elif method == "GET" and path in ("/", "/index.html"):
+                    page = (f"<!doctype html><html lang='en'><meta charset='utf-8'>"
+                            f"<title>Cannot reach {node_id} · SantaWork</title><h1>Cannot reach mesh node {node_id}</h1>"
+                            f"<a href='{prefix}/'>Retry</a> · <a href='/'>Return to this dashboard</a>").encode()
+                    self.send_response(502)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(page)))
+                    self.end_headers()
+                    self.wfile.write(page)
+                else:
+                    self._json(502, {"error": f"Cannot reach mesh node {node_id}"})
+        return True
+
+    def _write_upstream(self, response: http.client.HTTPResponse, prefix: str, target: str, path: str) -> None:
+        self._proxied_response = True
+        self.send_response(response.status)
+        for name in ("Content-Type", "Content-Encoding", "Cache-Control", "Last-Modified", "ETag",
+                     "Content-Range", "Content-Disposition", "Content-Security-Policy", "X-Content-Type-Options",
+                     "Retry-After", "X-Accel-Buffering"):
+            if name in response.headers:
+                self.send_header(name, response.headers[name])
+        location = response.getheader("Location")
+        if location:
+            try:
+                redirect = urllib.parse.urlsplit(urllib.parse.urljoin(target + path, location))
+            except ValueError:
+                redirect = None
+            if redirect and f"{redirect.scheme}://{redirect.netloc}" == target:
+                self.send_header("Location", prefix + urllib.parse.urlunsplit(("", "", redirect.path or "/",
+                                                                               redirect.query, redirect.fragment)))
+        if response.length is not None and response.status not in (204, 304):
+            self.send_header("Content-Length", str(response.length))
+        else:
+            self.close_connection = True
+        self.end_headers()
+        while chunk := response.read1(64 * 1024):
+            self.wfile.write(chunk)
+
     def _dispatch(self):
-        for old, new in (("/api/network/", "/api/mesh/"), ("/api/svc/network/", "/api/svc/mesh/")):
-            if self.path.startswith(old):  # "Network" is the UI name of the mesh tab
-                self.path = new + self.path[len(old):]
+        self._proxied_response = False
         parsed = urllib.parse.urlsplit(self.path)
         path, method = parsed.path, self.command
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
-        local = remote_access.is_loopback(self.client_address[0], self.headers)
+        mesh_proxy = self._is_mesh_dashboard_proxy()
+        local = self._is_loopback_client() and not mesh_proxy
         if local and host is not None and not remote_access.local_host(host):
             self._json(403, {"error": "unrecognized local Host"})
             return
-        gateway = path.startswith("/api/provider-gateway/")
-        if gateway:
+        for old in ("/api/network/", "/api/svc/network/", "/api/svc/mesh/"):
+            if path.startswith(old):
+                self.path = "/api/mesh/" + self.path[len(old):]
+                parsed = urllib.parse.urlsplit(self.path)
+                path = parsed.path
+                break
+        if path.startswith("/api/provider-gateway/"):
             if local and method == "POST" and not is_same_origin(origin, host):
                 self._json(403, {"error": "cross-origin request rejected"})
                 return
             bootstrap_config(CONFIG_PATH)
-            provider_gateway.forward(self, CONFIG_PATH, method, path[len("/api/provider-gateway/"):], parsed.query, local)
+            provider_gateway.forward(self, CONFIG_PATH, method, path[len("/api/provider-gateway/"):],
+                                     parsed.query, local or mesh_proxy)
             return
         auth = remote_access.load_auth() if not local or path.startswith("/api/app/") else {}
         token = auth.get("access_token")
@@ -3734,11 +3936,8 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
         explicit = any(remote_access.matches(value, token) for value in (bearer, self.headers.get("X-SantaWork-Token")))
         signed_in = explicit or remote_access.authenticated_cookie(self.headers, token)
         central = path.startswith("/api/central/")
-        mesh_forward = (not local and central and not signed_in and "X-SantaWork-Mesh-Forward" in self.headers and bearer
-                        and remote_access.matches(bearer, getattr(svc_common.get_central_manager(), "_mesh_token", None)))
-        mesh_p2p = (not local and svc_mesh is not None and (
-            path in ("/api/mesh/accept-join", "/api/mesh/topology-sync", "/api/mesh/ping")
-            or (path == "/api/mesh/set-master" and bool(bearer))))
+        mesh_forward = not local and not signed_in and self._is_mesh_central_forward(path)
+        mesh_p2p = self._is_mesh_p2p(path)
         login = path == "/api/app/auth" and method == "POST"
         if path == "/api/app/remote-status" and method == "GET":
             info = remote_access.status(self.headers, *self.server.server_address[:2], auth)
@@ -3746,7 +3945,8 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 info["token_preview"] = ""
             self._json(200, info)
             return
-        if not (local or signed_in or mesh_forward or mesh_p2p or login or auth.get("require_token_remote") is False):
+        if not (local or signed_in or mesh_forward or mesh_proxy or mesh_p2p or login
+                or auth.get("require_token_remote") is False):
             if method == "GET" and path in ("/", "/index.html"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -3755,9 +3955,13 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
             else:
                 self._json(401, {"error": "SantaWork access token required"})
             return
-        if method not in ("GET", "HEAD") and not (mesh_forward or mesh_p2p or (explicit and not local) or is_same_origin(
-                origin, host, local=local, headers=self.headers, auth=auth)):
-            self._json(403, {"error": "cross-origin request rejected"})
+        if method not in ("GET", "HEAD") and not (mesh_forward or mesh_proxy or mesh_p2p or (explicit and not local)
+                or is_same_origin(origin, host, local=local, headers=self.headers, auth=auth)):
+            self._reject_before_body(403, {"error": "cross-origin request rejected"})
+            return
+        if path.startswith("/mesh-node/") and method in ("GET", "POST", "PUT", "DELETE"):
+            if not self._proxy_mesh_node(method, parsed):
+                self._dispatch()
             return
         if login:
             if not remote_access.matches(self._json_body().get("token"), token):
@@ -3787,27 +3991,64 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
         elif path == "/api/providers" and method == "GET":
             bootstrap_config(CONFIG_PATH)
             self._json(200, provider_gateway.list_providers(CONFIG_PATH))
-        elif path == "/api/proxies" and method == "GET" and hasattr(provider_gateway, "list_proxies"):
+        elif path in ("/api/proxies", "/api/svc/proxies", "/api/svc/proxies/", "/api/svc/proxies/list") and method == "GET":
             bootstrap_config(CONFIG_PATH)
             self._json(200, provider_gateway.list_proxies(CONFIG_PATH))
-        elif path.startswith("/api/proxies/") and method == "POST" and hasattr(provider_gateway, "handle_proxy"):
+        elif path.startswith(("/api/proxies/", "/api/svc/proxies/")) and method == "POST":
             bootstrap_config(CONFIG_PATH)
-            self._json(*provider_gateway.handle_proxy(CONFIG_PATH, path[len("/api/proxies/"):], self._json_body()))
+            self._json(*provider_gateway.handle_proxy(CONFIG_PATH, path.rsplit("/proxies/", 1)[1], self._json_body()))
         elif path == "/api/pools/default-pinned" and method == "POST":
             self._json(*write_default_pinned(self._json_body()))
         elif path == "/api/app/clipboard" and method == "POST":
             # only the machine running the dashboard owns this clipboard
             text = str(self._json_body().get("text") or "")
             self._json(200, {"status": "ok", "copied": local and copy_to_clipboard(text)})
+        elif path == "/api/cli-models/sync" and method == "POST":
+            import cli_model_sync
+            body = self._json_body()
+            targets = body.get("targets")
+            if targets is None:
+                targets = body.get("cli")
+            if isinstance(targets, str):
+                targets = [targets]
+            if targets is None or targets == []:
+                targets = ["pi", "maki"]
+            if not isinstance(targets, list) or not all(isinstance(cli, str) for cli in targets):
+                raise ValueError("targets must be a CLI name or an array of CLI names")
+            try:
+                self._json(200, cli_model_sync.sync_cli_models(CONFIG_PATH, targets=targets))
+            except ValueError as exc:
+                self._json(400, {"status": "error", "error": str(exc), "message": str(exc)})
         elif path.startswith("/api/providers/") and method == "POST":
-            bootstrap_config(CONFIG_PATH)
-            self._json(*provider_gateway.handle(CONFIG_PATH, path[len("/api/providers/"):], self._json_body()))
+            self._provider_action(path[len("/api/providers/"):])
         elif method == "GET":
             self._get()
         elif method == "POST":
             self._post()
         else:
             self._json(405, {"error": "method not allowed"})
+
+    def _provider_action(self, action: str) -> None:
+        bootstrap_config(CONFIG_PATH)
+        body = self._json_body()
+        if action == "reload":
+            pid = body.get("id")
+            if pid is not None and (not isinstance(pid, str) or not provider_gateway.SLUG.fullmatch(pid)
+                                    or pid in WORKER_CLIS):
+                raise ValueError("invalid or reserved provider ID")
+            self._json(200, provider_gateway.reload_provider_models(CONFIG_PATH, pid, on_change=invalidate_model_catalog))
+            return
+        code, result = provider_gateway.handle(CONFIG_PATH, action, body, on_change=invalidate_model_catalog)
+        if code == 200 and not result.get("dry_run"):
+            if action in ("save", "delete", "set-ignored") or result.get("provider"):
+                invalidate_model_catalog()
+            if changes := result.get("pool_changes"):
+                with _pool_lock:
+                    POOL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+                    with POOL_HISTORY_PATH.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps({"ts": time.time(), "action": "provider-ignore", "changes": changes}) + "\n")
+                _refresh_next_fast()
+        self._json(code, result)
 
     def _route(self):
         try:
@@ -4074,7 +4315,8 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
                 cfg = {}
                 pools = [{"name": "config", "kind": "error", "note": f"cannot read {CONFIG_PATH}: {e}", "models": []}]
 
-            services_status = dict(_cached_services)
+            role = svc_common.central_role_info()
+            services_status = {key: {**health, **role} for key, health in _cached_services.items()}
 
             recent_events = query_events(limit=5)
             with _db_read() as _c:
@@ -4143,12 +4385,15 @@ def run_server():
     _raise_fd_limit()
     bootstrap_config(CONFIG_PATH)
     remote_access.load_auth()
+    import mesh_config_sync
+    mesh_config_sync.register_on_applied(_on_mesh_config_applied)
+    provider_gateway.start_auto_reload(CONFIG_PATH, on_change=invalidate_model_catalog)
     try:
-        import mesh_manager
-    except ImportError:
-        pass
-    else:
-        mesh_manager.start_background(central_manager=svc_common.get_central_manager())
+        central_manager = svc_common.get_central_manager(start_daemons=True)
+        if svc_mesh is not None:
+            svc_mesh.get_manager().start_background(central_manager=central_manager)
+    except Exception:
+        logging.getLogger(__name__).warning("Central services or mesh startup failed", exc_info=True)
     server_type = _ThreadedServer
     if ":" in HOST:
         class IPv6Server(_ThreadedServer):

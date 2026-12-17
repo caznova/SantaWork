@@ -26,6 +26,7 @@ def srv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(mod, "CONFIG_PATH", tmp_path / "config.json")
     monkeypatch.setattr(mod, "POOL_HISTORY_PATH", tmp_path / "history.jsonl")
     monkeypatch.setattr(mod, "_refresh_next_fast", lambda: None)
+    monkeypatch.setattr(mod, "_trigger_mesh_sync", lambda _: None)
     mod.CONFIG_PATH.write_text(json.dumps({"engine_policy": POLICY,
         "mode_routes": {"fast": {"rotation": POOLS["fast"]}}}))
     return mod
@@ -52,10 +53,10 @@ def _post(conn: HTTPConnection, base_hash: str, cli: object) -> tuple[int, dict]
     return resp.status, json.loads(resp.read())
 
 
-def test_read_defaults_to_claude(srv: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(srv, "_cli_path", lambda name: "/bin/claude" if name == "claude" else None)
+def test_read_defaults_to_maki(srv: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(srv, "_cli_path", lambda name, cfg=None: "/bin/claude" if name == "claude" else None)
     config = srv.read_pool_config()
-    assert config["default_cli"] == "claude"
+    assert config["default_cli"] == "maki"
     assert config["claude_found"] is True and config["pi_found"] is False and config["maki_found"] is False
 
 
@@ -70,18 +71,18 @@ def test_save_pi_and_reject_stale_hash(srv: ModuleType, http: HTTPConnection, ro
     assert status == 200, result
     assert json.loads(srv.CONFIG_PATH.read_text())["engine_policy"] == {**POLICY, "default_cli": "pi"}
     assert srv.read_pool_config()["default_cli"] == "pi"
-    line = "default_cli: claude -> pi"
+    line = "default_cli: maki -> pi"
     assert line in result["changes"] and line in srv.pool_history()[0]["changes"]
     before = srv.CONFIG_PATH.read_bytes(), srv.pool_history()
-    assert save("claude")[0] == 409
+    assert save("maki")[0] == 409
     assert (srv.CONFIG_PATH.read_bytes(), srv.pool_history()) == before
 
 
-def test_pi_only_pools_survive_harness_switch(srv: ModuleType) -> None:
+def test_claude_models_survive_harness_switch(srv: ModuleType) -> None:
     entry = {"provider": "a", "model": "vercel/anthropic/claude-test"}
     pools = {"fast": [entry]}
     pinned = {"cards": [{"names": [{"name": "review"}], "models": [entry]}]}
-    for cli in ("pi", "claude"):
+    for cli in ("pi", "maki"):
         code, result = srv.write_pools(pools, srv.read_pool_config()["hash"], "save", pinned=pinned, default_cli=cli)
         assert code == 200, result
         config = srv.read_pool_config()
@@ -116,29 +117,29 @@ def test_task_cli_distinguishes_maki_from_claude(srv: ModuleType, tmp_path: Path
     assert srv._task_cli({"log_file": str(claude_log)}, "maki") == "claude"
 
 
-@pytest.mark.parametrize("cli", ["codex", 123, ""])
+@pytest.mark.parametrize("cli", ["claude", "codex", 123, ""])
 def test_invalid_save_rejected(srv: ModuleType, http: HTTPConnection, cli: object) -> None:
     before = srv.CONFIG_PATH.read_bytes()
     status, result = _post(http, srv.read_pool_config()["hash"], cli)
     assert status == 400, result
-    assert 'default_cli must be "claude", "pi", or "maki"' in result["errors"]
+    assert 'default_cli must be "pi" or "maki"' in result["errors"]
     assert srv.CONFIG_PATH.read_bytes() == before
     assert not srv.pool_history()
 
 
-def test_pi_entry_uses_existing_gateway_provider_normalization(srv: ModuleType) -> None:
-    entry = {"provider": "pi", "model": "glm-5.3-flash"}
+def test_pool_entries_preserve_provider_slugs(srv: ModuleType) -> None:
+    entry = {"provider": "custom-pi", "model": "glm-5.3-flash"}
     pools, errors = srv.validate_pools({"fast": [entry]})
     assert not errors
-    assert pools["fast"][0]["provider"] == "a"
+    assert pools["fast"][0]["provider"] == "custom-pi"
     pinned, errors = srv.validate_pinned_cards({"cards": [{"models": [entry]}]})
     assert not errors
-    assert pinned["cards"][0]["models"][0]["provider"] == "a"
+    assert pinned["cards"][0]["models"][0]["provider"] == "custom-pi"
 
 
 def test_editors_submit_cli_without_changing_worker_providers(srv: ModuleType) -> None:
-    assert srv.WORKER_CLIS == ("agy", "muse")
+    assert srv.WORKER_CLIS == ("agy", "muse", "claude", "codex")
     v2 = (ROOT / "dashboard/v2/static/tabs/pool.js").read_text()
-    assert re.search(r'WORKER_CLIS\s*=\s*new Set\(\["agy",\s*"muse"\]\)', v2)
+    assert re.search(r'WORKER_CLIS\s*=\s*new Set\(\["agy",\s*"muse",\s*"claude",\s*"codex"\]\)', v2)
     assert "(gateway a)" not in v2.lower()
     assert re.search(r'''["']/api/pools/save["'],\s*\{[^}]*\bdefault_cli:\s*[^,}]*[Dd]raft''', v2)

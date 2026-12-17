@@ -1,8 +1,6 @@
 """Network Config Sync settings + Auto-Set Pi/Maki CLI model lists: UI, plus the backend wiring they call.
 
-Ported from SantaClaude c3246c5. The backend half is still unmerged in SantaWork (svc_settings
-mesh_sync/cli_models_sync, server /api/cli-models/sync + _trigger_mesh_sync): until the backend sync lands
-those two tests stay xfail(strict) so they flip to failures the moment the wiring arrives."""
+The Settings service wrappers are still unmerged; the dashboard server routes are covered directly."""
 from __future__ import annotations
 
 import json
@@ -54,7 +52,7 @@ def fakes(tmp_path, monkeypatch):
     return cfg_path, calls
 
 
-BACKEND_WIP = "backend wiring not merged yet: svc_settings mesh_sync/cli_models_sync, server /api/cli-models/sync"
+BACKEND_WIP = "svc_settings mesh_sync/cli_models_sync not merged yet"
 
 
 @pytest.mark.xfail(strict=True, reason=BACKEND_WIP)
@@ -83,7 +81,6 @@ def test_svc_settings_mesh_sync_and_cli_models(fakes, monkeypatch):
     assert ov["mesh_sync"]["cards"] is False and ov["mesh_sync"]["enabled"] is True
 
 
-@pytest.mark.xfail(strict=True, reason=BACKEND_WIP)
 def test_server_p2p_cli_endpoint_and_pool_hooks(fakes, monkeypatch):
     import http.server
     import threading
