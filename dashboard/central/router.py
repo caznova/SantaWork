@@ -81,7 +81,7 @@ class CentralServicesManager:
             data = bytes(body)
         try:
             res = httpx.request(method.upper(), url, params={k: str(v) for k, v in (query or {}).items()},
-                                json=json_body, content=data, headers=headers, timeout=15.0)
+                                json=json_body, content=data, headers=headers, timeout=45.0)
         except Exception as exc:
             return 502, {"error": "mesh_forward_failed", "detail": str(exc)}
         try:
