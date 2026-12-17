@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import os
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+
+import httpx
 
 if __package__:
     from . import svc_common
@@ -72,6 +72,10 @@ def _read_jev(config_path) -> dict:
                 cfg[k] = val
         if "timeout_ms" in jev:
             cfg["timeout_ms"] = jev["timeout_ms"]
+        if "proxy_ids" in jev:
+            cfg["proxy_ids"] = jev["proxy_ids"]
+    if not isinstance(cfg.get("proxy_ids"), list):
+        cfg["proxy_ids"] = []
     try:
         cfg["timeout_ms"] = max(500, min(int(cfg.get("timeout_ms") or 5000), 120000))
     except (TypeError, ValueError):
@@ -164,6 +168,9 @@ def save_jev_config(config_path, body: dict) -> dict:
             timeout_ms = max(500, min(int(timeout_ms), 120000))
         except (TypeError, ValueError) as exc:
             raise ValueError("timeout_ms must be an integer") from exc
+        proxy_ids = body.get("proxy_ids", cur.get("proxy_ids") or [])
+        if not isinstance(proxy_ids, list) or not all(isinstance(p, str) for p in proxy_ids):
+            raise ValueError("proxy_ids must be a list of proxy ids")
         if "api_key" in body and str(body.get("api_key") or "").strip():
             _store_key(str(body["api_key"]).strip(), provider=provider)
         cfg = {
@@ -171,6 +178,7 @@ def save_jev_config(config_path, body: dict) -> dict:
             "endpoint": endpoint,
             "model": model,
             "timeout_ms": timeout_ms,
+            "proxy_ids": proxy_ids,
         }
         data = svc_common.read_json(config_path)
         if not isinstance(data, dict):
@@ -178,6 +186,20 @@ def save_jev_config(config_path, body: dict) -> dict:
         data["jev"] = cfg
         svc_common.write_json(config_path, data)
         return get_jev_public(config_path)
+
+
+def _mapped_proxy(config_path, cfg: dict):
+    """First enabled proxy among the provider ids in cfg["proxy_ids"]."""
+    ids = {str(p) for p in (cfg.get("proxy_ids") or [])}
+    if not ids:
+        return None
+    data = svc_common.read_json(config_path)
+    for p in (data.get("providers") or []) if isinstance(data, dict) else []:
+        if isinstance(p, dict) and str(p.get("id")) in ids:
+            proxy = p.get("proxy") if isinstance(p.get("proxy"), dict) else {}
+            if proxy.get("enabled") and proxy.get("url"):
+                return proxy["url"]
+    return None
 
 
 def test_jev(config_path) -> dict:
@@ -198,29 +220,26 @@ def test_jev(config_path) -> dict:
         if not key:
             out["error"] = "Missing Google API key for Gemini Decision 2"
             return out
-        payload = json.dumps({
+        payload = {
             "model": cfg["model"],
             "input": "fix failing python unit test",
             "questions": CHOICE_QUESTIONS,
-        }).encode("utf-8")
+        }
         headers = {
             "x-goog-api-key": key,
             "Content-Type": "application/json",
-            "User-Agent": "SantaClaudeDecision/1.0",
+            "User-Agent": "SantaWorkDecision/1.0",
         }
     else:
-        payload = json.dumps({
+        payload = {
             "model": cfg["model"],
             "state": {"task": "fix failing python unit test"},
             "questions": CHOICE_QUESTIONS,
-        }).encode("utf-8")
+        }
         headers = {
             "Authorization": "Bearer " + key,
             "Content-Type": "application/json",
-            "User-Agent": "SantaClaudeDecision/1.0",
         }
-    req = urllib.request.Request(cfg["endpoint"], data=payload, headers=headers, method="POST")
-    ctx = ssl.create_default_context() if cfg["endpoint"].startswith("https://") else None
     t0 = time.time()
     try:
         with httpx.Client(proxy=_mapped_proxy(config_path, cfg), trust_env=False,

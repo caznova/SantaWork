@@ -181,13 +181,23 @@ def test_svc_handlers_return_200(tmp_path, monkeypatch):
     monkeypatch.setattr(svc_common, "_central_manager", m)
     monkeypatch.setattr(svc_settings, "DESKTOP_CONFIG", tmp_path / "desktop.json")
 
-    assert svc_codeindex.handle_post("watch_add", {"path": str(repo)})[0] == 200
-    assert svc_codeindex.handle_post("watch_sync", {"project_id": "svc_proj"})[0] == 200
-    assert svc_codeindex.handle_post("watch_settings", {"auto_discover_roots": True})[0] == 200
-    code, ov = svc_codeindex.handle_get("overview", {"fresh": ["1"]})
-    assert code == 200 and ov["watchers"][0]["project_id"] == "svc_proj"
-    assert ov["projects"][0]["state"] == "ready"
-    assert svc_codeindex.handle_post("watch_remove", {"project_id": "svc_proj"})[0] == 200
+    import time
+    try:
+        assert svc_codeindex.handle_post("watch_add", {"path": str(repo)})[0] == 200
+        assert svc_codeindex.handle_post("watch_sync", {"project_id": "svc_proj"})[0] == 200
+        assert svc_codeindex.handle_post("watch_settings", {"auto_discover_roots": True})[0] == 200
+        deadline = time.time() + 5.0
+        code, ov = 200, {}
+        while time.time() < deadline:
+            code, ov = svc_codeindex.handle_get("overview", {"fresh": ["1"]})
+            if ov.get("projects") and ov["projects"][0].get("state") == "ready":
+                break
+            time.sleep(0.05)
+        assert code == 200 and ov["watchers"][0]["project_id"] == "svc_proj"
+        assert ov["projects"][0]["state"] == "ready"
+        assert svc_codeindex.handle_post("watch_remove", {"project_id": "svc_proj"})[0] == 200
+    finally:
+        m.watcher.stop()
 
     assert svc_memory.handle_get("overview", {"refresh": ["1"]})[0] == 200
     assert svc_memory.handle_get("reorganize_status", {})[0] == 200

@@ -27,6 +27,7 @@ SKILL_RESOLVER_URL = "/api/central/skill-resolver"
 CODE_INDEX_URL = "/api/central/code-index"
 CONFIG_LOCK = threading.RLock()
 _central_lock = threading.Lock()
+_central_manager = None
 _central_managers: dict[str, object] = {}
 
 def santawork_home() -> Path:
@@ -110,6 +111,8 @@ def code_index_url(home: Path | None = None) -> str:
     return f"{local_url(*listen_address())}{CODE_INDEX_URL}"
 
 def get_central_manager(start_daemons: bool = False):
+    if _central_manager is not None:
+        return _central_manager
     home = santawork_home().resolve()
     key = str(home)
     with _central_lock:
