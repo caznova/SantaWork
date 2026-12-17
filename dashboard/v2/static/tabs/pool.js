@@ -53,19 +53,20 @@ const DEFAULT_SWARM_CLI = "maki";
 const DEFAULT_FAST_EFFORT = "low";
 const JOB_RE = /^[a-z0-9][a-z0-9_-]*$/; // mirrors server.py PINNED_JOB_RE
 const JOB_MAX = 32;
-const NAMES_CAP = 254;   // Jev takes 255 options, one of them "none"
+const NAMES_CAP = 254;   // decision model takes up to 255 options, one of them "none"
 const TITLE_MAX = 60;
 const DESC_MAX = 300;
 const TIER_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const WORKER_CLIS = new Set(["agy", "muse", "claude"]);
+const WORKER_CLIS = new Set(["agy", "muse", "claude", "codex"]);
+const CLI_GROUP_LABELS = { claude: "Claude Subscription", codex: "Codex Subscription", agy: "agy", muse: "muse" };
 const NAMED_EFFORT = /-(minimal|low|medium|high|xhigh|max)$/;
 const MUSE_BADGE = "muse: no main checkout / sockets";
 const PRIORITY_LINE = "Priority: pinned (always on), then fast. Fast is used only for tasks marked fast or blocking other tasks.";
 const FAST_EFFORT_CAPTION = "Every task from this pool runs at this effort; spec effort is ignored.";
 const PINNED_EFFORT_CAPTION = "Effort is set per task in the spec (low, medium or high; medium if missing).";
 const AGY_UNAVAILABLE_NOTE = "agy tier list unavailable - not checked";
-const JEV_PRIVACY = "Sends each pinned task's title and first 500 characters of its prompt, plus job names and descriptions, to TypeSafe (api.typesafe.ai).";
-const JEV_FALLBACK = "If Jev is unavailable the task uses its job or the default job.";
+const JEV_PRIVACY = "Sends each pinned task's title and first 500 characters of its prompt, plus job names and descriptions, to the configured decision model (Settings → Job Decision Model).";
+const JEV_FALLBACK = "If the decision model is unavailable, the task uses its job or the default job.";
 const CATALOG_TTL_MS = 300000;
 const USAGE_POLL_MS = 15000;
 const USAGE_WIN_KEY = "santa.v2.pool.window";
@@ -115,7 +116,7 @@ function namedEffort(model, provider) {
   return hit ? hit[1] : null;
 }
 
-/** Worker CLIs (agy/muse) store base model names with no effort suffix; gateway ('a') ids stay as-is. */
+/** Worker CLIs agy/muse store base model names with no effort suffix; claude/codex/custom ids stay as-is. */
 function baseModel(model, provider) {
   const raw = String(model || "").trim();
   if (provider !== "agy" && provider !== "muse") return raw;
@@ -155,8 +156,18 @@ function pinnedOf(p) {
   };
 }
 
-const PROV_COLORS = { agy: "#0ea5e9", muse: "#8b5cf6", claude: "#d97706" };
+const PROV_COLORS = { agy: "#0ea5e9", muse: "#8b5cf6", claude: "#d97706", codex: "#10a37f", cc: "#d97706", cx: "#10a37f" };
 const PROV_PALETTE = ["#10b981", "#f43f5e", "#6366f1", "#14b8a6", "#ec4899", "#84cc16", "#06b6d4", "#f97316"];
+
+/** Resolve display/color provider key: native CLI name, or 9router subgroup prefix when routed via 'a'. */
+function colorProvider(provider, model, subgroup) {
+  const p = String(provider || "a");
+  if (p !== "a") return p;
+  if (subgroup) return String(subgroup);
+  const m = String(model || "");
+  const slash = m.indexOf("/");
+  return slash > 0 ? m.slice(0, slash) : "a";
+}
 
 function providerColor(provider) {
   const p = String(provider || "a");
@@ -260,6 +271,7 @@ const entryKey = (m) => {
   const p = (m && m.provider) || "a";
   return p + "/" + baseModel(m && m.model, p);
 };
+const bareModel = (m) => String(m || "").slice(String(m || "").indexOf("/") + 1);
 const defaultProvider = (m) => (m.pool_provider || m.provider || "a");
 
 function sortTiers(tiers) {
@@ -903,7 +915,6 @@ function setDefaultJob(name) {
   scheduleChrome();
 }
 
-
 function setJev(on) {
   if (!draft) return;
   draft.pinned.jev = Boolean(on);
@@ -1101,7 +1112,7 @@ function renderCatalog() {
   const match = (m) => catalogMatches(m, q);
 
   if (catalog.error) {
-    catalogBox.append(el("div", { class: "t-pool-cat-err", role: "status" }, V2.ui.status("warn", catalog.error)));
+    catalogBox.append(el("div", { class: "t-pool-cat-err", role: "status" }, V2.ui.status("warn", "9router: " + catalog.error)));
   }
   for (const e of catalog.cli_errors || []) {
     catalogBox.append(el("div", { class: "t-pool-cat-err", role: "status" }, V2.ui.status("warn", e)));
@@ -1134,15 +1145,43 @@ function renderCatalog() {
   const available = workers.filter((m) => !pooled.has(catalogKey(m)));
   const sections = [];
   if (inPool.length) sections.push({ title: "In a pool · " + inPool.length, items: inPool });
-  const providers = new Map();
-  for (const m of available) {
-    const provider = defaultProvider(m);
-    if (!providers.has(provider)) providers.set(provider, []);
-    providers.get(provider).push(m);
+  const cliGroups = {};
+  for (const m of available.filter((m) => WORKER_CLIS.has(defaultProvider(m)))) {
+    const g = defaultProvider(m);
+    (cliGroups[g] = cliGroups[g] || []).push(m);
   }
-  for (const [provider, items] of [...providers].sort(([a], [b]) => a.localeCompare(b))) {
-    const label = provider === "claude" ? "Claude Subscription" : provider;
-    sections.push({ title: label + " · " + items.length, items });
+  for (const g of Object.keys(cliGroups).sort()) {
+    const label = CLI_GROUP_LABELS[g] || g;
+    sections.push({ title: label + " (own CLI · " + cliGroups[g].length + ")", items: cliGroups[g] });
+  }
+  const swarmA = available.filter((m) => !WORKER_CLIS.has(defaultProvider(m)) && defaultProvider(m) === "a");
+  if (swarmA.length) {
+    const subgroups = {};
+    for (const m of swarmA) {
+      const subgroup = String(m.subgroup || "");
+      (subgroups[subgroup] = subgroups[subgroup] || []).push(m);
+    }
+    const group = el("section", { class: "t-pool-cat-provider", role: "group", "aria-label": "a · " + swarmA.length });
+    group.append(el("h3", { class: "t-pool-cat-group", text: "a · " + swarmA.length }));
+    const keys = Object.keys(subgroups).sort((a, b) => a === b ? 0 : a === "" ? -1 : b === "" ? 1 : a.localeCompare(b));
+    for (const key of keys) {
+      const label = key || "direct";
+      const items = subgroups[key];
+      const subgroup = el("section", { class: "t-pool-cat-subgroup-wrap", role: "group", "aria-label": label + " · " + items.length });
+      subgroup.append(el("h4", { class: "t-pool-cat-subgroup", text: label + " · " + items.length }));
+      for (const m of items) subgroup.append(catalogItem(m, key));
+      group.append(subgroup);
+    }
+    sections.push({ node: group, items: swarmA });
+  }
+  const extraProviders = new Map();
+  for (const m of available.filter((m) => !WORKER_CLIS.has(defaultProvider(m)) && defaultProvider(m) !== "a")) {
+    const p = defaultProvider(m);
+    if (!extraProviders.has(p)) extraProviders.set(p, []);
+    extraProviders.get(p).push(m);
+  }
+  for (const [provider, items] of [...extraProviders].sort(([a], [b]) => a.localeCompare(b))) {
+    sections.push({ title: provider + " · " + items.length, items });
   }
   if (boss.length) sections.push({ title: "Boss only · " + boss.length + " (not a swarm worker)", items: boss });
 
@@ -1160,6 +1199,7 @@ function renderCatalog() {
   }
 
   for (const sec of sections) {
+    if (sec.node) { catalogBox.append(sec.node); continue; }
     const group = el("section", { class: "t-pool-cat-section", role: "group", "aria-label": sec.title },
       el("h3", { class: "t-pool-cat-group", text: sec.title }));
     for (const m of sec.items) group.append(catalogItem(m));
@@ -1198,9 +1238,10 @@ function catalogUsable(m) {
   return m.usable !== false;
 }
 
-function catalogItem(m) {
+function catalogItem(m, subgroup) {
   const provider = defaultProvider(m);
   const model = baseModel(m.model, provider);
+  const provKey = colorProvider(provider, model, subgroup || m.subgroup);
   const usable = catalogUsable(m);
   const used = inPools({ model, provider });
   const cards = inCards({ model, provider });
@@ -1208,6 +1249,7 @@ function catalogItem(m) {
   const title = (m.label && m.label !== model ? m.id + " — " + m.label : m.id)
     + (tiers.length ? " (" + tiers.join(" · ") + ")" : "")
     + (usable ? "" : " — not a swarm worker");
+  const displayModel = subgroup ? String(m.id || model).slice(String(m.id || model).indexOf("/") + 1) : model;
   const row = el("div", {
     class: "t-pool-cat-item" + (usable ? "" : " denied"),
     "data-model": model,
@@ -1215,10 +1257,10 @@ function catalogItem(m) {
     draggable: usable ? "true" : null,
     title,
   },
-    el("span", { class: "t-pool-cat-name mono", text: model }),
+    el("span", { class: "t-pool-cat-name mono", text: displayModel }),
     tiers.length ? el("span", { class: "t-pool-cat-tiers caption mono", text: tiers.join(" · ") }) : null,
-    provBadge(provider));
-  tint(row, provider);
+    provBadge(provKey));
+  tint(row, provKey);
   for (const p of used) row.append(el("span", { class: "t-pool-tag", text: p }));
   if (cards.length) {
     row.append(el("span", {
@@ -1382,6 +1424,7 @@ function fastRow(m, i, n) {
       renderAll();
     },
   });
+  const provKey = colorProvider(provider, model);
   const row = el("div", {
     class: "t-pool-row t-fast-row" + (err ? " has-err" : ""),
     "data-pool": "fast",
@@ -1390,12 +1433,12 @@ function fastRow(m, i, n) {
   },
     el("span", { class: "t-pin-ord num", "aria-hidden": "true", text: (i + 1) + "." }),
     el("span", { class: "t-pool-name mono", title: "drag to reorder · " + label, text: model }),
-    provBadge(provider),
+    provBadge(provKey),
     (provider === "muse" ? el("span", { class: "t-pool-tag muse", text: MUSE_BADGE }) : null),
     el("span", { class: "t-pool-benched", hidden: "hidden", title: "" }),
     rel,
     el("span", { class: "t-pin-ctl" }, up, down, x));
-  tint(row, provider);
+  tint(row, provKey);
   row.addEventListener("dragstart", (ev) => {
     ev.dataTransfer.setData("text/plain", JSON.stringify({ src: "fast", i, model, provider }));
     ev.dataTransfer.effectAllowed = "copyMove";
@@ -1522,7 +1565,7 @@ function renderPinnedControls() {
     let warn = chip.querySelector(".t-pin-chip-warn");
     if (bare) {
       if (!warn) {
-        warn = el("span", { class: "t-pin-chip-warn caption", text: "Jev sees only the name — add a description" });
+        warn = el("span", { class: "t-pin-chip-warn caption", text: "Decision model sees only the name — add a description" });
         chip.append(warn);
       }
     } else if (warn) warn.remove();
@@ -1660,7 +1703,7 @@ function jobCard(card, i) {
     "data-fk": fk("desc"),
     value: card.description || "",
     maxlength: String(DESC_MAX + 40),
-    placeholder: "What these jobs are for, used by Jev",
+    placeholder: "What these jobs are for, used by the decision model",
     "aria-label": "Description of card " + label,
     oninput: (ev) => {
       setCardDescription(i, ev.target.value);
@@ -1690,7 +1733,7 @@ function jobCard(card, i) {
   if (!names.length) {
     section.append(el("p", {
       class: "caption t-pin-warn", role: "status",
-      text: "No job names — Jev and specs cannot reach this card",
+      text: "No job names — the decision model and specs cannot reach this card",
     }));
   }
   section.append(el("div", { class: "t-pin-card-foot" }, addModelButton("pinned", i, label)));
@@ -1741,7 +1784,7 @@ function nameChip(card, cardIndex, n, label) {
       "data-fk": "card:" + cardIndex + ":desc:" + n.name,
       value: n.description || "",
       maxlength: String(DESC_MAX + 40),
-      placeholder: "One line for Jev — what this job name means",
+      placeholder: "One line for the decision model — what this job name means",
       "aria-label": "Description of job name " + n.name,
       oninput: (ev) => setNameDescription(cardIndex, n.name, ev.target.value),
     });
@@ -1894,6 +1937,7 @@ function openModelDrawer(pool, index) {
     const entries = pinned ? findCard(target)?.models || [] : draft[pool];
     for (const m of visible) {
       const provider = defaultProvider(m), model = baseModel(m.model, provider);
+      const provKey = colorProvider(provider, model, m.subgroup);
       const entry = { provider, model };
       const added = entries.some((e) => sameEntry(e, entry));
       const restriction = !catalogUsable(m) ? "Boss only" : pool === "fast" ? fastRowTierError(entry) : null;
@@ -1901,7 +1945,7 @@ function openModelDrawer(pool, index) {
       const status = added ? "Already added" : restriction || "Available";
       list.append(tint(el("div", { class: "t-pool-picker-row" },
         el("div", {}, el("div", { class: "mono", text: model }),
-          el("p", { class: "caption" }, provBadge(provider), " " + status)),
+          el("p", { class: "caption" }, provBadge(provKey), " " + status)),
         el("button", {
           class: "btn sm", type: "button", text: added ? "Added" : "+ Add",
           "aria-label": "Add " + provider + " model " + model, disabled: disabled ? "disabled" : null,
@@ -1917,7 +1961,7 @@ function openModelDrawer(pool, index) {
             renderAll();
             rootCtx.toast("Added " + model + " to " + (pinned ? label(target) : targetName), { kind: "ok" });
           },
-        })), provider));
+        })), provKey));
     }
   }
   search.addEventListener("input", render);
@@ -1967,6 +2011,7 @@ function pinRow(card, cardIndex, m, i, n, label) {
     },
   });
 
+  const provKey = colorProvider(provider, model);
   const row = el("li", {
     class: "t-pin-row" + (err ? " has-err" : ""),
     draggable: "true",
@@ -1978,11 +2023,11 @@ function pinRow(card, cardIndex, m, i, n, label) {
       el("span", { class: "t-pool-name mono", title: "drag to reorder · drop on another card to copy", text: key }),
       agyTiers.length ? el("span", { class: "caption mono t-pin-agy-tiers", text: "agy tiers: " + agyTiers.join(" · ") }) : null,
       el("span", { class: "t-pool-benched", hidden: "hidden", title: "" }),
-      provBadge(provider),
+      provBadge(provKey),
       (provider === "muse" ? el("span", { class: "t-pool-tag muse", text: MUSE_BADGE }) : null),
       rel),
     el("span", { class: "t-pin-ctl" }, up, down, x));
-  tint(row, provider);
+  tint(row, provKey);
   row.addEventListener("dragstart", (ev) => {
     ev.dataTransfer.setData("text/plain", JSON.stringify({
       src: "pinned", card: cardIndex, i, model, provider,
@@ -2100,8 +2145,8 @@ function renderStatus() {
     if (missingPi || missingMaki) {
       warn.textContent = "";
       warn.append(V2.ui.status("warn", missingMaki
-        ? (saved?.pi_found ? "Maki is not installed — new chats fall back to Pi" : "Neither Maki nor Pi is installed")
-        : "Pi is not installed on this host"));
+        ? (saved?.pi_found ? "Maki is not installed — new chats and workers fall back to Pi" : "Neither Maki nor Pi is installed")
+        : (saved?.maki_found ? "Pi is not installed — new chats and workers fall back to Maki" : "Pi is not installed on this host")));
     }
   }
   for (const input of rootEl?.querySelectorAll("[data-cli-path]") || []) {
@@ -2112,7 +2157,7 @@ function renderStatus() {
     if (document.activeElement !== input) input.value = cliPathsOf(draft)[cli];
     const badge = rootEl.querySelector('[data-cli-status="' + cli + '"]');
     const found = Boolean(saved?.[cli + "_found"]);
-    if (badge) badge.replaceChildren(V2.ui.status(found ? "ok" : "warn", found ? (resolved || "found") : "not found"));
+    if (badge) { badge.textContent = ""; badge.append(V2.ui.status(found ? "ok" : "warn", found ? (resolved || "found") : "not found")); }
   }
   for (const btn of rootEl?.querySelectorAll("[data-default-cli]") || []) {
     btn.disabled = !draft || saving;
@@ -2287,11 +2332,13 @@ function renderUsage() {
   V2.ui.table(usageBox, {
     columns: [
       { key: "model", label: "Model", render: (r) => {
-        const id = (r.provider || "a") + "/" + r.model;
+        const provider = r.provider || "a";
+        const provKey = colorProvider(provider, r.model);
+        const id = provider + "/" + r.model;
         return tint(el("span", { class: "t-pool-usage-model" },
           el("span", { class: "mono", text: id }),
-          provBadge(r.provider || "a"),
-          el("span", { class: "t-pool-tag", text: r.pool || "pinned" })), r.provider || "a");
+          provBadge(provKey),
+          el("span", { class: "t-pool-tag", text: r.pool || "pinned" })), provKey);
       } },
       { key: "pool", label: "Pool" },
       { key: "attempts", label: "Attempts", align: "right", mono: true },
@@ -2468,7 +2515,7 @@ function mount(elRoot, ctx) {
   jevBox = el("input", {
     type: "checkbox",
     class: "t-pin-jev",
-    "aria-label": "Choose job with Jev",
+    "aria-label": "Choose job with Model",
     onchange: (ev) => setJev(Boolean(ev.target.checked)),
   });
   privacyBox = el("p", { class: "caption t-pin-privacy", role: "note", hidden: "hidden", text: JEV_PRIVACY });
@@ -2489,7 +2536,7 @@ function mount(elRoot, ctx) {
       })),
     el("p", { class: "caption t-pool-subcap t-pin-effort-cap", text: PINNED_EFFORT_CAPTION }),
     el("div", { class: "t-pin-controls" },
-      el("label", { class: "t-pin-label" }, jevBox, el("span", { text: "Choose job with Jev" })),
+      el("label", { class: "t-pin-label" }, jevBox, el("span", { text: "Choose job with Model" })),
       privacyBox,
       fallbackBox,
       el("label", { class: "t-pin-label t-pin-default-label" }, el("span", { text: "Default job" }), defaultSel),
@@ -2537,9 +2584,28 @@ function mount(elRoot, ctx) {
       onclick: () => { if (draft && !saving) { draft.default_cli = cli; renderAll(); } },
     }));
   }
+  const cliSyncBar = el("div", { class: "t-cli-sync-bar", role: "group", "aria-label": "CLI model lists" },
+    el("button", { type: "button", class: "btn sm primary", "data-cli-sync": "all", text: "Auto-Set Pi & Maki Models", onclick: () => syncCliModels(["pi", "maki"]) }),
+    el("button", { type: "button", class: "btn sm", "data-cli-sync": "pi", text: "Set Pi Models", onclick: () => syncCliModels(["pi"]) }),
+    el("button", { type: "button", class: "btn sm", "data-cli-sync": "maki", text: "Set Maki Models", onclick: () => syncCliModels(["maki"]) }),
+    el("span", { class: "caption", text: "Writes active (non-ignored) SantaWork models to ~/.pi/agent/models.json and ~/.config/maki/init.lua for standalone terminal CLI use." }));
+  async function syncCliModels(targets) {
+    const btns = cliSyncBar.querySelectorAll("button");
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      const res = await V2.api.post("/api/cli-models/sync", { targets });
+      const t = (res && res.targets) || {};
+      const part = (cli) => (cli === "pi" ? "Pi" : "Maki") + " (" + ((t[cli] && t[cli].models_count) || 0) + " models)";
+      if (rootCtx) rootCtx.toast("Updated " + targets.map(part).join(" & "), { kind: "ok" });
+    } catch (e) {
+      if (rootCtx) rootCtx.toast((e && e.message) || "CLI model sync failed", { kind: "error" });
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  }
   const cliBar = el("section", { class: "t-harness-panel", "aria-label": "Backend harness" },
     el("div", { class: "t-harness-head" }, el("h2", { class: "section-title", text: "Backend harness" }), cliGroup),
-    el("p", { class: "t-harness-desc", text: "Sets the harness for new Dashboard Chat sessions and custom-provider workers. Antigravity, Muse, and Claude Subscription workers use their native CLIs." }),
+    el("p", { class: "t-harness-desc", text: "Sets the harness for new Dashboard Chat sessions and custom-provider workers. Antigravity, Muse, Claude Subscription, and Codex Subscription workers use their native CLIs." }),
     el("div", { class: "t-harness-warn", role: "status", hidden: "hidden" },
       V2.ui.status("warn", "Pi is not installed on this host")),
     el("div", { class: "t-cli-paths" }, ...["pi", "maki"].map((cli) => el("label", { class: "t-cli-path" },
@@ -2550,7 +2616,8 @@ function mount(elRoot, ctx) {
         placeholder: "Auto-detect",
         oninput: (ev) => { if (draft && !saving) { draft.cli_paths = { ...cliPathsOf(draft), [cli]: ev.target.value.trim() }; scheduleChrome(); } },
       }),
-      el("span", { class: "t-cli-path-status", "data-cli-status": cli })))));
+      el("span", { class: "t-cli-path-status", "data-cli-status": cli })))),
+    cliSyncBar);
   poolsSection.append(el("h2", { class: "section-title", text: "Model pools" }), mobTabs, toolbar, benchedNote,
     el("p", { class: "caption t-pool-priority", text: PRIORITY_LINE }), modeReason, editor, usageSection, bottom);
   stickyBar = el("div", { class: "t-pool-sticky-bar", role: "group", "aria-label": "Unsaved pool changes", hidden: "hidden" },
@@ -2646,10 +2713,41 @@ function unmount() {
 
 V2.invalidateModelCatalog = () => { catalog = null; };
 
+V2.onProviderModelsIgnored = (providerId, modelIds, meta) => {
+  catalog = null;
+  const drop = new Set(modelIds || []);
+  if (!providerId || !drop.size) return;
+  const wasDirty = Boolean(saved && draft && poolDiff(saved, draft).length);
+  if (!wasDirty) {
+    saved = null;
+    draft = null;
+    conflict = false;
+    return;
+  }
+  const keep = (m) => !(String((m && m.provider) || "a") === providerId && drop.has(String((m && m.model) || "")));
+  const stripState = (st) => {
+    if (!st) return;
+    const hadFast = (st.fast || []).length > 0;
+    st.fast = (st.fast || []).filter(keep);
+    if (hadFast && !st.fast.length && Array.isArray(st.enabled) && st.enabled.includes("fast")) {
+      st.enabled = st.enabled.filter((mode) => mode !== "fast");
+      if (!st.enabled.includes("pinned")) st.enabled.push("pinned");
+    }
+    if (st.pinned && Array.isArray(st.pinned.cards)) {
+      for (const c of st.pinned.cards) c.models = (c.models || []).filter(keep);
+    }
+  };
+  stripState(draft);
+  if (saved && meta && meta.prev_config_hash && meta.config_hash && saved.hash === meta.prev_config_hash) {
+    stripState(saved);
+    saved.hash = meta.config_hash;
+  }
+};
+
 V2.register({
   id: "pool",
   title: "Models",
-  group: "Config",
+  group: "Models",
   keys: "p",
   purpose: "Choose the backend harness for chat and swarm workers, and edit the fast and pinned model pools.",
   mount,

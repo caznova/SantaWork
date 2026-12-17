@@ -40,14 +40,38 @@ function saveSet(key, set) {
   } catch { /* ignore */ }
 }
 
-function stateForService(service) {
+function normalizeService(service) {
+  if (!service) return null;
+  if (typeof service === "string") return { status: service, latency_ms: null };
+  return service;
+}
+
+function stateForService(rawService) {
+  const service = normalizeService(rawService);
   if (!service || service.status === "unknown") return "idle";
   return service.status === "online" ? "ok" : "error";
 }
 
-function labelForService(service) {
+function roleTagForService(rawService) {
+  const service = normalizeService(rawService);
+  if (!service) return "";
+  if (service.role_label) return service.role_label;
+  if (service.storage_role === "host") return "Storage Host · Central store";
+  if (service.storage_role === "client") {
+    return "Client · Uses " + (service.host_name || "Master");
+  }
+  if (service.storage_role === "local") return "Local Storage · Stored on this machine";
+  return "";
+}
+
+function labelForService(rawService) {
+  const service = normalizeService(rawService);
   if (!service || service.status === "unknown") return "Checking";
-  return service.status === "online" ? "Online" : "Offline";
+  const roleTag = roleTagForService(service);
+  if (service.status === "online") {
+    return roleTag ? ("Online · " + roleTag) : "Online";
+  }
+  return roleTag ? ("Offline · " + roleTag) : "Offline";
 }
 
 function worstState(items) {
@@ -107,17 +131,20 @@ function actionItems(snapshot) {
     });
   } else {
     for (const key of Object.keys(serviceLabels)) {
-      const service = services[key];
-      if (!service || service.status === "online") continue;
+      const service = normalizeService(services[key]);
+      if (!service || service.status === "online" || service.status === "unknown") continue;
       const state = service.status === "offline" ? "error" : "warn";
+      const roleTag = roleTagForService(service);
       actions.push({
         key: "service:" + key,
         state,
-        what: serviceLabels[key] + " is " + labelForService(service).toLowerCase(),
+        what: serviceLabels[key] + (service.storage_role === "client"
+          ? (" cannot reach storage host (" + (service.host_name || "Master") + ")")
+          : (" is " + labelForService(service).toLowerCase())),
         since: status.time,
         href: key === "code_index" ? "#/codeindex" : key === "worker_memory" ? "#/memory" : "#/skills",
         resolve: "Open " + serviceLabels[key].toLowerCase(),
-        detail: service.error || "No healthy response recorded",
+        detail: (roleTag ? roleTag + " — " : "") + (service.error || "No healthy response recorded"),
       });
     }
   }
@@ -853,14 +880,20 @@ function renderServices(root, snapshot) {
   const checkTime = status && status.time;
   const upstreamLatency = snapshot.upstreamLatency;
   const rows = [
-    { key: "code_index", label: "Code index", service: status && status.services && status.services.code_index },
-    { key: "skill_resolver", label: "Skill resolver", service: status && status.services && status.services.skill_resolver },
-    { key: "worker_memory", label: "Worker memory", service: status && status.services && status.services.worker_memory },
+    { key: "code_index", label: "Code index", service: normalizeService(status && status.services && status.services.code_index) },
+    { key: "skill_resolver", label: "Skill resolver", service: normalizeService(status && status.services && status.services.skill_resolver) },
+    { key: "worker_memory", label: "Worker memory", service: normalizeService(status && status.services && status.services.worker_memory) },
     { key: "upstream", label: "Upstream dashboard", service: status ? { status: "online", latency_ms: upstreamLatency } : null },
   ];
   const states = rows.map((row) => stateForService(row.service));
   const online = states.filter((state) => state === "ok").length;
   if (states.some((state) => state !== "ok")) servicesExpanded = true; // exceptions never wait for a click
+
+  const sampleCentral = rows[0].service || rows[1].service || rows[2].service;
+  const centralRoleTag = roleTagForService(sampleCentral);
+  const peerCountSuffix = (sampleCentral && sampleCentral.storage_role === "host" && sampleCentral.peer_count > 0)
+    ? (" · " + sampleCentral.peer_count + (sampleCentral.peer_count === 1 ? " peer" : " peers"))
+    : "";
 
   const strip = document.createElement("div");
   strip.className = "ov-svc-strip";
@@ -868,6 +901,15 @@ function renderServices(root, snapshot) {
   strip.append(V2.ui.status(summary, online + "/" + rows.length));
   appendText(strip, "span", "ov-svc-long", " services online");
   appendText(strip, "span", "ov-svc-short", " online");
+  if (centralRoleTag) {
+    appendText(
+      strip,
+      "span",
+      "ov-svc-role caption",
+      " · " + centralRoleTag + peerCountSuffix,
+      sampleCentral && sampleCentral.host_url ? ("Central endpoint: " + sampleCentral.host_url) : ""
+    );
+  }
   const pills = ["worker_memory", "skill_resolver", "code_index"]
     .map((key) => rows.find((row) => row.key === key))
     .filter((row) => row.service && row.service.latency_ms != null)

@@ -119,8 +119,8 @@ function kvRow(dl, label, valueNode) {
 
 function copyText(text, okMsg) {
   const fail = () => ctxRef.toast("Copy blocked — select the text manually", { kind: "error" });
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => ctxRef.toast(okMsg, { kind: "ok" }), fail);
+  if (V2.copyText) {
+    V2.copyText(text).then(() => ctxRef.toast(okMsg, { kind: "ok" }), fail);
   } else fail();
 }
 
@@ -178,10 +178,17 @@ V2.register({
   navMeta(shared) {
     // Service status shape from /api/status services.skill_resolver.
     return Promise.resolve(shared ? shared.status : V2.api.get("/api/status")).then((s) => {
-      const svc = s.services && s.services.skill_resolver;
+      const raw = s.services && s.services.skill_resolver;
+      const svc = typeof raw === "string" ? { status: raw, latency_ms: null } : raw;
       if (!svc || svc.status === "unknown") return { state: "idle", text: "probing" };
-      return svc.status === "online" ? { state: "ok", text: svc.latency_ms + " ms" }
-                                     : { state: "error", text: "offline" };
+      if (svc.status === "online") {
+        const prefix = svc.storage_role === "host" ? "Host · "
+                     : svc.storage_role === "client" ? "Client · "
+                     : svc.storage_role === "local" ? "Local · " : "";
+        const lat = svc.latency_ms == null ? (prefix ? prefix.slice(0, -3) : "online") : (prefix + svc.latency_ms + " ms");
+        return { state: "ok", text: lat };
+      }
+      return { state: "error", text: svc.storage_role === "client" ? "host offline" : "offline" };
     }).catch(() => ({ state: "error", text: "offline" }));
   },
 });
@@ -223,6 +230,7 @@ function buildActions(ctx) {
     } catch (err) { ctx.toast(String((err && err.message) || err), { kind: "error" }); }
   });
   ctx.actions.append(seg, refresh, clearStats, clearCentral);
+  ctx.actions.append(seg, refresh, clearStats);
 }
 
 function syncSeg() {
@@ -529,8 +537,15 @@ function thisMacPanel(loc) {
 function renderFleet() {
   const d = st.data;
   const c = d.central || {}, f = d.fleet || {}, loc = d.local || {}, u = d.usage || {};
+  const cr = d.central_role || {};
   const fa = !!f.available;
   const reason = f.reason || "sync_status unavailable";
+
+  if (cr.role_label) {
+    body.append(el("div", { class: "health", style: "margin-bottom: 12px; display: flex; align-items: center; gap: 10px;" },
+      V2.ui.status(c.ok === false ? "error" : "ok", cr.role_label),
+      cr.host_url ? el("span", { class: "caption mono", text: cr.storage_role === "client" ? (cr.host_url + "/api/central/skill-resolver") : "/api/central/skill-resolver" }) : null));
+  }
 
   if (c.ok === false) {
     body.append(el("div", { class: "unavail" },
@@ -899,7 +914,7 @@ function renderInventory() {
   chips.append(mkChip("", "All", (d.skills || []).length, ""));
   for (const k of STATUS_ORDER) {
     chips.append(mkChip(k, STATUS_INFO[k].word, counts[k] || 0,
-      STATUS_INFO[k].th + (counts[k] ? " (" + counts[k] + ")" : "")));
+      STATUS_INFO[k].tip + (counts[k] ? " (" + counts[k] + ")" : "")));
   }
   body.append(chips);
 

@@ -77,7 +77,6 @@
   }
 
   function buildForms(st, ctx) {
-    // 1. This Machine card (built once so 5s polling never clobbers typed inputs or generated invite tokens)
     st.kvBox = el("div", { class: "t-mesh-kv" });
     st.idI = input("node id");
     st.nameI = input("node name");
@@ -149,7 +148,6 @@
       st.outBox
     );
 
-    // 2. Join Existing Network card
     st.masterI = input("http://master-host:19898");
     st.tokenI = input("paste one-time invite token");
     st.joinIdI = input("node id");
@@ -191,22 +189,31 @@
     );
   }
 
+  function centralLabel(cs, masterName) {
+    const raw = String(cs || "");
+    if (raw === "local") return "Storage Host · Central store (Built-in SQLite + ONNX)";
+    if (raw.startsWith("forwarded:")) {
+      const target = masterName || raw.slice("forwarded:".length);
+      return "Client · Uses " + target;
+    }
+    return "Local Storage · Stored on this machine";
+  }
+
   function updateSelfAndJoin(st, s) {
     const isMaster = s.role === "master";
     const inNetwork = s.role !== "standalone";
+    const masterDisplay = s.master_node_name || s.master_node_id;
     const masterText = s.master_node_id
-      ? s.master_node_id + (s.master_url ? " · " + s.master_url : "")
+      ? masterDisplay + (s.master_url ? " · " + s.master_url : "")
       : "—";
     const healthText = s.role !== "peer"
-      ? (isMaster ? "local master" : "—")
+      ? (isMaster ? "local storage host" : "—")
       : (s.master_healthy ? "online (" + (s.master_latency_ms ?? 0) + " ms)" : (s.master_healthy === false ? "offline" : "probing"));
 
     st.kvBox.replaceChildren(
       el("div", null, el("div", { class: "caption", text: "Role" }), roleChip(s.role)),
       el("div", null, el("div", { class: "caption", text: "Epoch" }), el("div", { class: "num", text: String(s.master_epoch ?? 0) })),
-      el("div", null, el("div", { class: "caption", text: "Central Services" }), el("div", {
-        text: s.central_services === "local" ? "Local Built-in (CPU)" : "Forwarded → Master",
-      })),
+      el("div", null, el("div", { class: "caption", text: "Central Services" }), el("div", { text: centralLabel(s.central_services, masterDisplay) })),
       el("div", null, el("div", { class: "caption", text: "Master" }), el("div", { class: "mono", text: masterText })),
       el("div", null, el("div", { class: "caption", text: "Master Health" }), el("div", { text: healthText }))
     );
@@ -232,20 +239,33 @@
       rawNodes.push(n);
     };
 
-    if (s.role !== "standalone") {
-      pushNode({
-        node_id: s.node_id,
-        node_name: s.node_name || s.node_id,
-        url: s.advertise_url,
-        role: s.role,
-        healthy: true,
-        latency_ms: 0,
-        agent_mail: "local",
-      });
+    if (Array.isArray(s.nodes) && s.nodes.length) {
+      for (const n of s.nodes) pushNode(n);
+    } else {
+      if (s.role !== "standalone") {
+        pushNode({
+          node_id: s.node_id,
+          node_name: s.node_name || s.node_id,
+          url: s.advertise_url,
+          role: s.role,
+          healthy: true,
+          latency_ms: 0,
+          agent_mail: "local",
+        });
+      }
+      for (const p of (Array.isArray(s.peers) ? s.peers : [])) {
+        const isM = p.node_id === s.master_node_id;
+        pushNode({
+          ...p,
+          role: isM ? "master" : (p.role || "peer"),
+          healthy: isM && s.master_healthy != null ? s.master_healthy : p.healthy,
+          latency_ms: isM && s.master_latency_ms != null ? s.master_latency_ms : p.latency_ms,
+        });
+      }
       if (s.role === "peer" && s.master_node_id) {
         pushNode({
           node_id: s.master_node_id,
-          node_name: s.master_node_id,
+          node_name: s.master_node_name || s.master_node_id,
           url: s.master_url,
           role: "master",
           healthy: s.master_healthy,
@@ -254,16 +274,13 @@
         });
       }
     }
-    for (const p of (Array.isArray(s.peers) ? s.peers : [])) {
-      pushNode({
-        ...p,
-        role: p.node_id === s.master_node_id ? "master" : (p.role || "peer"),
-      });
-    }
 
+    const viewedId = V2.meshViewNode || V2.gatewayNodeId || s.node_id;
     const rows = rawNodes.map((p) => ({
       id: p.node_id,
-      name: (p.node_name || p.node_id) + (p.node_id === s.node_id ? " (this machine)" : ""),
+      name: (p.node_name || p.node_id)
+        + (p.node_id === s.node_id ? " (this node)" : "")
+        + (p.node_id === viewedId ? " · Viewing" : ""),
       url: p.url || "—",
       role: p.role === "master" ? "★ MASTER" : "Peer",
       isRowMaster: p.role === "master",
@@ -274,6 +291,14 @@
 
     const isMaster = s.role === "master";
     const actions = [
+      {
+        label: "View Dashboard",
+        onRun: (row) => {
+          if (typeof V2.switchMeshNode === "function") {
+            V2.switchMeshNode(row.id, V2.gatewayNodeId);
+          }
+        },
+      },
       {
         label: "Make Master",
         onRun: (row) => run(ctx, async () => {

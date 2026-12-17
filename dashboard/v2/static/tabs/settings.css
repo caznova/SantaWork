@@ -11,9 +11,13 @@
 .st-table td:first-child { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .st-err, .st-error { color: var(--danger, #e66); }
-.st-ready { color: var(--ok, #6c6); }
+.st-ready, .st-badge.ok { color: var(--ok, #6c6); }
+.st-indexing, .st-queued, .st-badge.warn { color: var(--warn, #fbbf24); }
+.st-badge.idle { color: var(--fg-muted, #9a9892); }
+.st-badge { font-size: 12px; font-weight: 500; white-space: nowrap; }
 .st-out { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 .st-out:empty { display: none; }
 .st-hidden { display: none; }
 .st-wide { min-width: 280px; }
 .st-url { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-dim { opacity: 0.45; cursor: not-allowed; }

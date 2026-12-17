@@ -297,6 +297,10 @@ V2.register({
       const summary = make("div", { class: "memory-summary" });
       summary.append(make("strong", { text: V2.fmt.num(state.total) + " memories" }));
       summary.append(make("span", { class: "memory-muted", text: state.mode === "semantic" ? "semantic results" : "matching the current filters" }));
+      const gw = state.overview && state.overview.gateway;
+      if (gw && gw.role_label) {
+        summary.append(V2.ui.status(gw.healthy === false ? "error" : "ok", gw.role_label));
+      }
       toolbar.append(summary);
 
       const facets = make("div", { class: "memory-facets" });
@@ -716,12 +720,17 @@ V2.register({
 
   navMeta(shared) {
     return Promise.resolve(shared ? shared.status : V2.api.get("/api/status")).then((status) => {
-      const service = status && status.services && (status.services.worker_memory || status.services["worker-memory"]);
+      const raw = status && status.services && (status.services.worker_memory || status.services["worker-memory"]);
+      const service = typeof raw === "string" ? { status: raw, latency_ms: null } : raw;
       if (!service || service.status === "unknown") return { state: "idle", text: "probing" };
       if (service.status === "online" || service.status === "ok") {
-        return { state: "ok", text: service.latency_ms == null ? "online" : service.latency_ms + " ms" };
+        const prefix = service.storage_role === "host" ? "Host · "
+                     : service.storage_role === "client" ? "Client · "
+                     : service.storage_role === "local" ? "Local · " : "";
+        const lat = service.latency_ms == null ? (prefix ? prefix.slice(0, -3) : "online") : (prefix + service.latency_ms + " ms");
+        return { state: "ok", text: lat };
       }
-      return { state: "error", text: "offline" };
+      return { state: "error", text: service.storage_role === "client" ? "host offline" : "offline" };
     }).catch(() => ({ state: "error", text: "offline" }));
   },
 });

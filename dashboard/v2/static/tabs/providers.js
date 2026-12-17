@@ -2,6 +2,7 @@
   "use strict";
 
   const formats = {
+    "auto": "Auto (9router: Anthropic + OpenAI Responses)",
     "openai-completions": "OpenAI Chat Completions",
     "openai-responses": "OpenAI Responses",
     "anthropic-messages": "Anthropic Messages",
@@ -38,7 +39,7 @@
     const fields = el("fieldset", { class: "t-provider-fields" });
     const status = el("p", { class: "caption", role: "status" });
     const title = el("legend", { text: "New provider" });
-    const id = el("input", { required: "", pattern: "[a-z0-9][a-z0-9_\\-]{0,39}", placeholder: "e.g. openrouter, deepseek, vllm", autocomplete: "off" });
+    const id = el("input", { required: "", pattern: "[a-z0-9][a-z0-9_\\-]{0,39}", placeholder: "e.g. a, openrouter, deepseek, vllm", autocomplete: "off" });
     const name = el("input", { required: "", placeholder: "Display name" });
     const enabled = el("input", { type: "checkbox" });
     const format = el("select", {}, ...Object.entries(formats).map(([value, text]) => el("option", { value, text })));
@@ -58,6 +59,17 @@
     let current = null;
     let items = [], proxies = null, models = [];
     let ignored = new Set(), proxyIds = new Set();
+    // ponytail: dry-run previews need the 2c93c97 gateway; an older gateway applies the write instead,
+    // so probe once with a no-op (re-asserting the saved ignore list) and otherwise confirm before any write.
+    let dryRunOk = null;
+    async function supportsDryRun() {
+      if (!current) return false;
+      if (dryRunOk === null) {
+        const res = await V2.api.post(API + "/set-ignored", { id: current.id, ignored_models: current.ignored_models || [], dry_run: true }).catch(() => null);
+        dryRunOk = Boolean(res && res.dry_run === true && Array.isArray(res.removed_from_pools));
+      }
+      return dryRunOk;
+    }
     const invalidate = () => window.V2?.invalidateModelCatalog?.();
     const save = el("button", { type: "submit", class: "btn primary", text: "Save provider" });
     const test = button("Test connection", "btn", () => probe("test"));
@@ -102,6 +114,9 @@
     });
     const add = button("+ New provider", "btn", () => { reset(null); id.focus(); });
 
+    const enableAllBtn = button("Enable All", "btn sm", () => setIgnored({ ignored_models: [] }, enableAllBtn));
+    const ignoreAllBtn = button("Ignore All", "btn sm", () => setIgnored({ ignored_models: [...new Set([...ignored, ...models])] }, ignoreAllBtn));
+
     fields.append(
       title,
       label("Provider ID (lowercase slug)", id),
@@ -119,9 +134,7 @@
         el("legend", { text: "Models & Pool Visibility (Ignore Filter)" }),
         label("Search models", filter),
         label("Manual model ID", manual),
-        el("div", { class: "t-provider-actions" }, addModel,
-          button("Enable All", "btn sm", () => setIgnored({ ignored_models: [] })),
-          button("Ignore All", "btn sm", () => setIgnored({ ignored_models: [...new Set([...ignored, ...models])] }))),
+        el("div", { class: "t-provider-actions" }, addModel, enableAllBtn, ignoreAllBtn),
         modelList),
       el("div", { class: "t-provider-actions" }, save, test, discover, remove)
     );
@@ -171,12 +184,15 @@
       if (proxies?.length) mappings.append(el("p", { class: "caption" }, "Failover order: ", order));
     }
 
+
     function renderModels(focusModel) {
       const query = filter.value.trim().toLowerCase();
+      const poolUsage = current?.pool_usage || {};
       let focus;
       const rows = models.filter((model) => model.toLowerCase().includes(query)).map((model) => {
         const hidden = ignored.has(model);
-        const toggle = button(hidden ? "Include" : "Ignore", "btn sm", () => setIgnored({ model, ignored: !hidden }));
+        const usedIn = Array.isArray(poolUsage[model]) ? poolUsage[model] : [];
+        const toggle = button(hidden ? "Include" : "Ignore", "btn sm", () => setIgnored({ model, ignored: !hidden }, toggle));
         toggle.setAttribute("aria-label", `${toggle.textContent} ${model}`);
         if (model === focusModel) focus = toggle;
         const removeModel = button("×", "btn sm danger", () => {
@@ -185,32 +201,139 @@
           filter.focus();
         });
         removeModel.setAttribute("aria-label", `Remove ${model} on save`);
+        const poolChip = (!hidden && usedIn.length) ? el("span", {
+          class: "chip",
+          title: usedIn.join(", "),
+          text: usedIn.length === 1 ? `In ${usedIn[0]}` : `In ${usedIn.length} pools`,
+        }) : null;
         return el("li", {}, el("code", { text: model }),
           el("span", { class: "chip", text: hidden ? "Ignored (hidden from Pools)" : "Active in Pools" }),
+          poolChip,
           toggle, removeModel);
       });
       modelList.replaceChildren(...(rows.length ? rows : [el("li", { class: "caption", text: "No matching models." })]));
       return focus;
     }
 
-    async function setIgnored(change) {
+    function buildIgnoreConfirm(targetModels, removedFromPools, providerLabel) {
+      const poolLabels = [...new Set((removedFromPools || []).map((r) => r.label))];
+      const emptiedLabels = [...new Set((removedFromPools || []).filter((r) => r.emptied).map((r) => r.label))];
+      const fastEmptied = (removedFromPools || []).some((r) => r.pool === "fast" && r.emptied);
+      const emptyWarn = emptiedLabels.length
+        ? `\n\nWarning: ${emptiedLabels.join(", ")} will become empty${fastEmptied ? " (Fast mode will be turned off until another model is added)" : ""}.`
+        : "";
+      if (targetModels.length === 1) {
+        const model = targetModels[0];
+        if (poolLabels.length > 0) {
+          return {
+            title: `Ignore “${model}” and remove from ${poolLabels.length === 1 ? "1 pool" : `${poolLabels.length} pools`}?`,
+            body: `Ignoring “${model}” hides it from Pools & WebChat and automatically removes it from:\n• ${poolLabels.join("\n• ")}${emptyWarn}`,
+            confirmLabel: "Ignore & remove from pools",
+            cancelLabel: "Cancel",
+            danger: true,
+          };
+        }
+        return {
+          title: `Ignore “${model}”?`,
+          body: `Ignoring “${model}” hides it from Pools & WebChat, and automatically removes it from any pool if assigned (currently not in any pool).`,
+          confirmLabel: "Ignore model",
+          cancelLabel: "Cancel",
+          danger: true,
+        };
+      }
+      const count = targetModels.length;
+      const affectedModels = [...new Set((removedFromPools || []).map((r) => r.model))];
+      const preview = affectedModels.slice(0, 5).join(", ") + (affectedModels.length > 5 ? ` (+${affectedModels.length - 5} more)` : "");
+      if (poolLabels.length > 0) {
+        return {
+          title: count > 0
+            ? `Ignore ${count} models and remove from ${poolLabels.length === 1 ? "1 pool" : `${poolLabels.length} pools`}?`
+            : `Remove ignored models from ${poolLabels.length === 1 ? "1 pool" : `${poolLabels.length} pools`}?`,
+          body: (count > 0
+            ? `Ignoring ${count} models on “${providerLabel}” hides them from Pools & WebChat and automatically removes ${affectedModels.length === 1 ? `“${affectedModels[0]}”` : `${affectedModels.length} models (${preview})`} from:\n• ${poolLabels.join("\n• ")}`
+            : `Removes already-ignored ${affectedModels.length === 1 ? `model “${affectedModels[0]}”` : `models (${preview})`} from:\n• ${poolLabels.join("\n• ")}`) + emptyWarn,
+          confirmLabel: count > 0 ? "Ignore all & remove from pools" : "Remove from pools",
+          cancelLabel: "Cancel",
+          danger: true,
+        };
+      }
+      return {
+        title: `Ignore ${count} models on “${providerLabel}”?`,
+        body: `Ignoring these ${count} models hides them from Pools & WebChat, and automatically removes them from any pool if assigned (none currently in pools).`,
+        confirmLabel: "Ignore all models",
+        cancelLabel: "Cancel",
+        danger: true,
+      };
+    }
+
+    async function setIgnored(change, triggerEl) {
+      const localNew = "ignored_models" in change
+        ? change.ignored_models.filter((m) => !ignored.has(m))
+        : (change.ignored ? (ignored.has(change.model) ? [] : [change.model]) : []);
+      const wantsIgnore = "ignored_models" in change
+        ? (change.ignored_models.length > 0 && (localNew.length > 0 || Boolean(current)))
+        : Boolean(change.ignored);
+
+      let cancelled = false;
       if (current) {
         await run(async () => {
-          const { provider } = await V2.api.post(API + "/set-ignored", { id: current.id, ...change });
+          let targetModels = localNew;
+          let removedPreview = [];
+          if (wantsIgnore) {
+            const preview = (await supportsDryRun()) ? await V2.api.post(API + "/set-ignored", { id: current.id, ...change, dry_run: true }) : {};
+            if (!alive()) return;
+            targetModels = Array.isArray(preview.newly_ignored) ? preview.newly_ignored : localNew;
+            removedPreview = Array.isArray(preview.removed_from_pools) ? preview.removed_from_pools : [];
+            if ("ignored_models" in change && !targetModels.length && !removedPreview.length) {
+              status.textContent = "All listed models are already ignored.";
+              return;
+            }
+            const provLabel = current.name ? `${current.name} (${current.id})` : current.id;
+            if (!await ctx.confirm(buildIgnoreConfirm(targetModels.length ? targetModels : (change.model ? [change.model] : []), removedPreview, provLabel)) || !alive()) {
+              cancelled = true;
+              return;
+            }
+          }
+          const resp = await V2.api.post(API + "/set-ignored", { id: current.id, ...change });
+          const { provider } = resp;
+          const droppedIds = [...new Set([...(resp.newly_ignored || []), ...((resp.removed_from_pools || []).map((r) => r.model))])];
+          if (droppedIds.length) window.V2?.onProviderModelsIgnored?.(current.id, droppedIds, resp);
           invalidate();
           if (!alive()) return;
           updateProvider(provider);
           ignored = new Set(provider.ignored_models);
-          status.textContent = "Model visibility saved.";
+          const removedPools = [...new Set((resp.removed_from_pools || []).map((r) => r.label))];
+          if (removedPools.length) {
+            const msg = targetModels.length === 1
+              ? `Ignored “${targetModels[0]}” and removed from ${removedPools.join(", ")}.`
+              : `Model visibility saved · removed from ${removedPools.join(", ")}.`;
+            status.textContent = msg;
+            ctx?.toast?.(msg, { kind: "ok" });
+          } else {
+            status.textContent = "Model visibility saved.";
+          }
         });
-      } else if (change.ignored_models) {
-        ignored = new Set(change.ignored_models);
-      } else if (change.ignored) {
-        ignored.add(change.model);
       } else {
-        ignored.delete(change.model);
+        if (wantsIgnore) {
+          if ("ignored_models" in change && !localNew.length) {
+            status.textContent = "All listed models are already ignored.";
+            return;
+          }
+          const draftLabel = name.value.trim() || id.value.trim() || "new provider";
+          if (!await ctx.confirm(buildIgnoreConfirm(localNew.length ? localNew : (change.model ? [change.model] : []), [], draftLabel)) || !alive()) {
+            triggerEl?.focus?.();
+            return;
+          }
+        }
+        if (change.ignored_models) ignored = new Set(change.ignored_models);
+        else if (change.ignored) ignored.add(change.model);
+        else ignored.delete(change.model);
       }
-      if (alive()) renderModels(change.model)?.focus();
+      if (alive()) {
+        const focusTarget = renderModels(change.model);
+        if (focusTarget) focusTarget.focus();
+        else if (cancelled || "ignored_models" in change) triggerEl?.focus?.();
+      }
     }
 
     function renderProviders() {
@@ -285,13 +408,31 @@
       if (proxies !== null) body.proxy_ids = [...proxyIds];
       if (clearKey.checked || key.value) body.api_key = clearKey.checked ? "" : key.value;
       run(async () => {
+        if (body.ignored_models.length) {
+          const prevSet = new Set(current?.ignored_models || []);
+          const newly = body.ignored_models.filter((m) => !prevSet.has(m));
+          const preview = (await supportsDryRun()) ? await V2.api.post(API + "/save", { ...body, dry_run: true }) : {};
+          if (!alive()) return;
+          const removedPreview = Array.isArray(preview.removed_from_pools) ? preview.removed_from_pools : [];
+          if ((current && newly.length) || removedPreview.length) {
+            const provLabel = body.name ? `${body.name} (${body.id})` : body.id;
+            if (!await ctx.confirm(buildIgnoreConfirm(newly, removedPreview, provLabel)) || !alive()) return;
+          }
+        }
         const result = await V2.api.post(API + "/save", body);
+        const droppedIds = [...new Set([...(result.newly_ignored || []), ...((result.removed_from_pools || []).map((r) => r.model))])];
+        if (droppedIds.length) window.V2?.onProviderModelsIgnored?.(body.id, droppedIds, result);
         invalidate();
         if (!alive()) return;
         updateProvider(result.provider);
         reset(result.provider);
-        status.textContent = "Provider saved.";
-        ctx?.toast?.(`Saved provider “${body.id}”.`, { kind: "ok" });
+        const removedPools = [...new Set((result.removed_from_pools || []).map((r) => r.label))];
+        status.textContent = removedPools.length
+          ? `Provider saved · removed ignored models from ${removedPools.join(", ")}.`
+          : "Provider saved.";
+        ctx?.toast?.(removedPools.length
+          ? `Saved provider “${body.id}” and removed ignored models from ${removedPools.join(", ")}.`
+          : `Saved provider “${body.id}”.`, { kind: "ok" });
       });
     });
 
@@ -303,6 +444,7 @@
       proxies = pool?.proxies ?? null;
       renderProviders();
       renderMappings();
+      if (items.length === 1) reset(items[0]);
       ctx.setFreshness?.(Date.now() / 1000);
     });
   }
