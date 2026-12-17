@@ -232,7 +232,7 @@ class BuiltinMemory:
                 superseded.append(old)
         if action == "approve":
             self._publish(mem_id)
-        return 200, {"id": mem_id, "status": status, "scope": scope, "project": project,
+        return 200, {"id": mem_id, "mem_id": mem_id, "status": status, "scope": scope, "project": project,
                      "kind": kind, "decision": action, "explanation": explanation,
                      "superseded": superseded, "created_at": now}
 
