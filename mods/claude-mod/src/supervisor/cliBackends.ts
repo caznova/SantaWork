@@ -13,8 +13,8 @@ const ORIGINAL_SPAWN = childProcess.spawn;
 
 /** Custom-provider models share a selectable local CLI (pi or maki). */
 export type DefaultSwarmCli = 'pi' | 'maki';
-/** Native CLIs run only for their own provider id: agy, muse, claude (Claude Subscription). */
-export type NativeCliProvider = 'agy' | 'muse' | 'claude';
+/** Native CLIs run only for their own provider id: agy, muse, claude and codex (subscription logins). */
+export type NativeCliProvider = 'agy' | 'muse' | 'claude' | 'codex';
 export type WorkerCli = DefaultSwarmCli | NativeCliProvider;
 
 /** One parser for engine_policy.default_cli (modelRouter + supervisorBridge): unknown values mean maki. */
@@ -23,7 +23,8 @@ export function parseDefaultSwarmCli(value: unknown): DefaultSwarmCli {
 }
 
 export function cliFor(badge: Pick<ModelBadge, 'provider'>, defaultCli: DefaultSwarmCli = 'maki'): WorkerCli {
-  return badge.provider === 'agy' || badge.provider === 'muse' || badge.provider === 'claude' ? badge.provider : defaultCli;
+  return badge.provider === 'agy' || badge.provider === 'muse' || badge.provider === 'claude' || badge.provider === 'codex'
+    ? badge.provider : defaultCli;
 }
 
 function executable(file: string): boolean {
@@ -35,10 +36,8 @@ function executable(file: string): boolean {
  * default). A configured path is authoritative: when it is not executable it is returned as is, so
  * has*Binary reports false instead of silently launching another binary.
  */
-function resolveCliBinary(cli: 'pi' | 'maki', env: NodeJS.ProcessEnv): string {
-  const fromEnv = cli === 'pi' ? env.SANTA_PI_BIN : env.SANTA_MAKI_BIN;
+function resolveAnyBinary(cli: string, fromEnv: string | undefined, configured: string | undefined, env: NodeJS.ProcessEnv): string {
   if (fromEnv) return path.resolve(fromEnv);
-  const configured = configuredCliPath(cli, env);
   if (configured) return path.resolve(configured);
   for (const dir of (env.PATH || '').split(path.delimiter).filter(Boolean)) {
     const candidate = path.resolve(dir, cli);
@@ -46,6 +45,24 @@ function resolveCliBinary(cli: 'pi' | 'maki', env: NodeJS.ProcessEnv): string {
   }
   const local = path.join(env.HOME || os.homedir(), '.local', 'bin', cli);
   return executable(local) ? local : cli;
+}
+
+function resolveCliBinary(cli: 'pi' | 'maki', env: NodeJS.ProcessEnv): string {
+  const fromEnv = cli === 'pi' ? env.SANTA_PI_BIN : env.SANTA_MAKI_BIN;
+  return resolveAnyBinary(cli, fromEnv, configuredCliPath(cli, env), env);
+}
+
+export function resolveClaudeBinary(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveAnyBinary('claude', env.SANTA_CLAUDE_BIN, undefined, env);
+}
+
+export function resolveCodexBinary(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveAnyBinary('codex', env.SANTA_CODEX_BIN, undefined, env);
+}
+
+export function hasCodexBinary(env: NodeJS.ProcessEnv = process.env): boolean {
+  const resolved = resolveCodexBinary(env);
+  return resolved !== 'codex' && executable(resolved);
 }
 
 export function resolvePiBinary(env: NodeJS.ProcessEnv = process.env): string {
@@ -85,6 +102,23 @@ export const CLAUDE_SUBSCRIPTION_MODELS: readonly string[] =
 export function getClaudeSubscriptionModels(env: NodeJS.ProcessEnv = process.env): string[] {
   const override = (env.SANTAWORK_CLAUDE_MODELS || '').trim();
   return override ? override.split(',').map(s => s.trim()).filter(Boolean) : [...CLAUDE_SUBSCRIPTION_MODELS];
+}
+
+export const CODEX_FALLBACK_MODELS: readonly string[] =
+  ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'];
+
+export function getCodexSubscriptionModels(env: NodeJS.ProcessEnv = process.env, home?: string): string[] {
+  const override = (env.SANTAWORK_CODEX_MODELS || '').trim();
+  if (override) return override.split(',').map(s => s.trim()).filter(Boolean);
+  const codexDir = (env.CODEX_HOME || '').trim() || path.join(home || env.HOME || os.homedir(), '.codex');
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(codexDir, 'models_cache.json'), 'utf8'));
+    const models = (Array.isArray(raw?.models) ? raw.models : [])
+      .filter((m: any) => m && m.visibility === 'list' && typeof m.slug === 'string' && /^[A-Za-z0-9][\w.\-\[\]]*$/.test(m.slug.trim()))
+      .map((m: any) => m.slug.trim());
+    if (models.length) return [...new Set<string>(models)];
+  } catch { /* fallback below */ }
+  return [...CODEX_FALLBACK_MODELS];
 }
 
 function optionalConfig(file: string): any {
@@ -127,7 +161,7 @@ function detectApiFormat(id: string): PiApi {
 function resolveWorkerEndpoint(model: ModelBadge, home: string, env: NodeJS.ProcessEnv,
                                opts: { settingsPath?: string; customProvider?: CustomProviderConfig | null }): WorkerEndpoint {
   const id = launchModel(model).model;
-  const custom = opts.customProvider ?? findCustomProvider(model.provider, env);
+  const custom = opts.customProvider ?? findCustomProvider(model.provider, env, home);
   if (custom) {
     const api = custom.api_format || detectApiFormat(id);
     const viaGateway = Boolean((Array.isArray(custom.proxy_ids) && custom.proxy_ids.length > 0)
@@ -529,6 +563,28 @@ const CLAUDE_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'ma
 
 const PI_EFFORTS: readonly string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+function codexMcpOverrides(mcpConfigPath?: string): string[] {
+  const out = ['-c', 'mcp_servers={}'];
+  if (!mcpConfigPath) return out;
+  try {
+    const { mcpServers } = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8'));
+    if (!mcpServers || typeof mcpServers !== 'object' || Array.isArray(mcpServers)) return out;
+    for (const [rawName, spec] of Object.entries<any>(mcpServers)) {
+      const safe = rawName.replace(/[^A-Za-z0-9_-]/g, '_');
+      if (!safe || !spec || typeof spec !== 'object') continue;
+      if (typeof spec.url === 'string' && spec.url) {
+        out.push('-c', `mcp_servers.${safe}.url=${JSON.stringify(spec.url)}`);
+      } else if (typeof spec.command === 'string' && spec.command) {
+        out.push('-c', `mcp_servers.${safe}.command=${JSON.stringify(spec.command)}`);
+        if (Array.isArray(spec.args)) {
+          out.push('-c', `mcp_servers.${safe}.args=${JSON.stringify(spec.args.map(String))}`);
+        }
+      }
+    }
+  } catch { /* fall back to empty mcp_servers={} */ }
+  return out;
+}
+
 const MAKI_DISALLOWED_TOOLS = 'task,task_stop,task_message,question,memory,todo_write';
 
 const BACKENDS: Record<WorkerCli, CliBackend> = {
@@ -582,11 +638,13 @@ const BACKENDS: Record<WorkerCli, CliBackend> = {
               // Claude Subscription (claude.ai login) only: blank any leftover 3rd-party gateway from
               // ~/.claude/settings.json env; the process env is stripped again at spawn (workerLaunch).
               // Nested worktrees detach delegated changes from the task; scope Agent inputs instead.
-              '--settings', JSON.stringify({ env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '' },
+              '--settings', JSON.stringify({
+                env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '' },
                 hooks: { PreToolUse: [{ matcher: 'Agent|Task', hooks: [{
-                type: 'command', command: `"${process.execPath}" "${path.join(__dirname, 'workerSubagents.js')}"`,
-                timeout: 5, onFailure: 'block',
-              }] }] } }),
+                  type: 'command', command: `"${process.execPath}" "${path.join(__dirname, 'workerSubagents.js')}"`,
+                  timeout: 5, onFailure: 'block',
+                }] }] },
+              }),
               '--disallowedTools', 'EnterWorktree,ExitWorktree,Workflow',
               // Wall-clock limits remain task-level; a turn cap is opt-in for exceptional delegation loops.
               ...(maxTurns === undefined ? [] : ['--max-turns', String(maxTurns)]),
@@ -594,10 +652,24 @@ const BACKENDS: Record<WorkerCli, CliBackend> = {
               '--strict-mcp-config', '--mcp-config', options?.mcpConfigPath ?? '{"mcpServers":{}}',
               ...(CLAUDE_EFFORTS.includes(l.effort) ? ['--effort', l.effort] : [])];
     },
-    env: m => ({ ANTHROPIC_MODEL: launchModel(m).model, ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '',
-      NINEROUTER_URL: '', NINEROUTER_KEY: '' }),
+    env: m => ({ ANTHROPIC_MODEL: launchModel(m).model, ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '', ANTHROPIC_API_KEY: '' }),
     log: () => new StreamJsonLog(),
     loginHint: 'run `claude login` in a terminal to sign in with your Claude subscription',
+  },
+  codex: {
+    cli: 'codex',
+    command: 'codex',
+    args: (m, _prompt, worktreeDir, _maxTurns, options) => {
+      const l = launchModel(m);
+      return ['exec', '--json', '--dangerously-bypass-approvals-and-sandbox',
+              '--ephemeral', '--skip-git-repo-check', '-C', worktreeDir, '-m', l.model,
+              '-c', 'notify=[]', ...codexMcpOverrides(options?.mcpConfigPath),
+              ...(CLAUDE_EFFORTS.includes(l.effort) ? ['-c', `model_reasoning_effort=${JSON.stringify(l.effort)}`] : []),
+              '-'];
+    },
+    env: () => ({}),
+    log: () => new CodexStreamLog(),
+    loginHint: 'run `codex login` in a terminal to sign in with your Codex subscription',
   },
   agy: {
     cli: 'agy',
@@ -811,6 +883,75 @@ export class MuseEventLog extends NdjsonLog {
         this.text = p.text;
       }
       return [...this.takeText(), ...(ok ? [] : [`❌ muse run ended: ${short(reason, 300)}`])];
+    }
+    return [];
+  }
+}
+
+export class CodexStreamLog extends NdjsonLog {
+  private lastAssistantText?: string;
+  private lastError?: string;
+
+  public override flush(): string[] {
+    const lines = super.flush();
+    if (!this.resultEvent && !this.lastError && this.lastAssistantText !== undefined) {
+      this.finalAnswer = this.lastAssistantText;
+    }
+    return lines;
+  }
+
+  protected render(line: string): string[] {
+    let ev: any;
+    try { ev = JSON.parse(line); } catch { return [short(line, MAX_LIVE_LOG_LINE_CHARS)]; }
+    const type = String(ev?.type || '');
+    if (type === 'thread.started') {
+      if (typeof ev.thread_id === 'string') this.sessionId = ev.thread_id;
+      return [`🤖 codex ${String(ev.thread_id || '?').slice(0, 8)}`];
+    }
+    if (type === 'item.completed' && ev.item && typeof ev.item === 'object') {
+      const item = ev.item;
+      const itype = String(item.type || '');
+      if (itype === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
+        this.lastAssistantText = item.text;
+        this.emitAssistantText(item.text);
+        return [item.text];
+      }
+      if (itype === 'command_execution') {
+        const cmd = String(item.command || '').split('\n')[0];
+        const code = item.exit_code;
+        const failed = (typeof code === 'number' && code !== 0) || item.status === 'failed';
+        const out = String(item.aggregated_output || '').trim();
+        return failed
+          ? [`❌ shell (exit ${code ?? '?'}): ${short(cmd || out, 300)}`]
+          : [`🔧 shell: ${short(cmd || out, 200)}`];
+      }
+      if (itype === 'file_change') {
+        const paths = Array.isArray(item.changes) ? item.changes.map((c: any) => c?.path).filter(Boolean).join(', ') : '';
+        return [`🔧 apply_patch: ${short(paths || 'updated files', 200)}`];
+      }
+      if (itype === 'mcp_tool_call') {
+        const label = [item.server, item.tool].filter(Boolean).join('.') || 'mcp';
+        if (item.error) return [`❌ ${label}: ${short(String(item.error?.message || item.error), 300)}`];
+        return [`🔧 ${label}`];
+      }
+      return [];
+    }
+    if (type === 'turn.completed' && !this.lastError) {
+      if (this.lastAssistantText !== undefined) this.finalAnswer = this.lastAssistantText;
+      this.resultEvent = true;
+      this.verdict = { ok: true, reason: 'completed' };
+      return this.takeText();
+    }
+    if (type === 'turn.failed' || type === 'error') {
+      const msg = String(ev?.error?.message || ev?.message || ev?.error || 'codex turn failed');
+      this.lastError = msg;
+      this.diagnostic(msg);
+      this.terminalError ||= terminalApiError(msg);
+      this.resultEvent = true;
+      const auth = !PER_MODEL_CREDENTIAL_ERROR.test(msg)
+        && (isAuthFailure([msg]) || /not logged in|codex login|authentication|unauthorized|401|auth\.json/i.test(msg));
+      this.verdict = { ok: false, reason: msg, auth };
+      return [...this.takeText(), `❌ codex error: ${short(msg, 300)}`];
     }
     return [];
   }

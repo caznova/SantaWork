@@ -28,18 +28,24 @@ export function codeIndexTarget(cwd: string, home: string | undefined = undefine
   // index server, whose resolve() auto-registers any id it has not seen. projectIdFor already
   // maps a linked worktree to its main repo; this also covers a repo actually named task_*.
   if (!pid || pid.startsWith('task_')) return null;
+  const stateDir = santaworkHome(env, home);
   try {
-    const config = JSON.parse(fs.readFileSync(path.join(santaworkHome(env, home), 'code-index', `${pid}.json`), 'utf8'));
-    if (typeof config.server_url !== 'string' || typeof config.project_id !== 'string' ||
-        typeof config.worktree_id !== 'string' || !config.server_url || !config.project_id || !config.worktree_id) return null;
-    return { serverUrl: config.server_url, projectId: config.project_id,
-             worktreeId: hostCodeIndexWorktreeId(home, env) || config.worktree_id };
+    const config = JSON.parse(fs.readFileSync(path.join(stateDir, 'code-index', `${pid}.json`), 'utf8'));
+    if (normalizeServerUrl(config?.server_url) && typeof config.project_id === 'string' && config.project_id &&
+        typeof config.worktree_id === 'string' && config.worktree_id) {
+      return { serverUrl: config.server_url, projectId: config.project_id,
+               worktreeId: hostCodeIndexWorktreeId(home, env) || config.worktree_id };
+    }
   } catch { /* no readable registration */ }
-  // No per-project registration: a configured SantaWork App (or SANTAWORK_AUTO_CODE_INDEX=1)
-  // exposes a built-in central code-index route that accepts the project id as-is.
+  // Use the built-in watcher when the project is registered locally or the operator opted in.
   const conn = resolveAppConnection(env, home);
-  const optedIn = env.SANTAWORK_AUTO_CODE_INDEX === '1' || ['env', 'user', 'shared'].includes(conn.source);
-  if (!conn.enabled || !optedIn) return null;
+  if (!conn.enabled) return null;
+  if (env.SANTAWORK_AUTO_CODE_INDEX !== '1' && !['env', 'user', 'shared'].includes(conn.source)) {
+    try {
+      const watcher = JSON.parse(fs.readFileSync(path.join(stateDir, 'central', 'codeindex_watcher.json'), 'utf8'));
+      if (!Array.isArray(watcher?.folders) || !watcher.folders.some((folder: any) => folder?.project_id === pid)) return null;
+    } catch { return null; }
+  }
   return { serverUrl: `${conn.serverUrl}/api/central/code-index`, projectId: pid,
            worktreeId: hostCodeIndexWorktreeId(home, env) || 'main' };
 }

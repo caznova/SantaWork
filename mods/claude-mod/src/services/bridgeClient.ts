@@ -29,7 +29,7 @@ export class SantaServicesBridge {
    * Per-service `SANTA_*_URL` overrides and explicit standalone hosts are supported.
    */
   constructor(
-    studioHost: string = '',
+    studioHost: string = (process.env.SANTAWORK_STUDIO_HOST || process.env.SANTA_STUDIO_HOST || '').trim(),
     codeIndexPort: number = 19631,
     skillResolverPort: number = Number(process.env.SANTA_SKILL_RESOLVER_PORT) || 19753,
     workerMemoryPort: number = Number(process.env.SANTA_WORKER_MEMORY_PORT) || 19642

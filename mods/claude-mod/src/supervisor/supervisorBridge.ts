@@ -79,7 +79,7 @@ export class SupervisorBridge {
         || [path.resolve(__dirname, '..', '..', '..', '..'), path.resolve(__dirname, '..', '..', '..'), path.join(process.env.HOME || '', 'projects', 'SantaWork')]
           .find(hasSantaConfig)
         || path.resolve(__dirname, '..', '..', '..', '..');
-      const configPath = santaConfigPath(root);
+      const configPath = process.env.SANTAWORK_CONFIG?.trim() || santaConfigPath(root);
       this.configPath = configPath;
       bootstrapConfig(configPath);
       if (fs.existsSync(configPath)) {

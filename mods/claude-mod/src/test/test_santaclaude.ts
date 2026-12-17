@@ -504,6 +504,11 @@ async function runTestSuite() {
     git(main, 'worktree', 'add', '-q', '-b', 'linked-test', linked);
     const pid = projectIdFor(main)!;
     check(codeIndexTarget(linked, home) === null, 'missing watcher is not indexed');
+    const central = path.join(home, '.santawork', 'central');
+    fs.mkdirSync(central, { recursive: true });
+    fs.writeFileSync(path.join(central, 'codeindex_watcher.json'), JSON.stringify({ folders: [{ project_id: pid }] }));
+    check(codeIndexTarget(linked, home, {})?.serverUrl === 'http://127.0.0.1:19898/api/central/code-index',
+      'built-in watcher is discovered without an explicit server override');
     fs.mkdirSync(path.join(home, '.santawork', 'code-index'), { recursive: true });
     fs.writeFileSync(path.join(home, '.santawork', 'code-index', 'query.token'), 'q-dummy\n');
     fs.writeFileSync(path.join(home, '.santawork', 'code-index', 'admin.token'), 'a-dummy\n');
@@ -658,6 +663,7 @@ async function runTestSuite() {
       agy: '{"event":"result","result":{"status":"SUCCESS","response":"ok\\n**JOB DONE**"}}',
       muse: '{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":"ok\\n**JOB DONE**"}}',
       claude: '{"type":"result","subtype":"success","result":"ok\\n**JOB DONE**"}',
+      codex: '{"type":"item.completed","item":{"type":"agent_message","text":"ok\\n**JOB DONE**"}}\n{"type":"turn.completed"}',
     };
     for (const [cli, terminal] of Object.entries(scripts)) {
       const script = path.join(bin, cli);
@@ -694,15 +700,16 @@ console.log(${JSON.stringify(terminal)});\n`);
       async (_root, target) => ({ target, synced: [], removed: [], skipped: [], line: `MCP ${target}: fake sync` }));
     const workers = [worker('agy', badge('agy', 'fake-medium', 'medium')),
       worker('muse', badge('muse', 'fake-high', 'high')),
-      worker('claude', badge('cc', 'claude-opus-5-5', 'medium'))];
+      worker('claude', badge('claude', 'claude-opus-5-5', 'medium')),
+      worker('codex', badge('codex', 'gpt-6.3-astra', 'medium'))];
     const p13: SwarmPipeline = { pipelineId: 'test_context_13', name: 'worker context', status: 'idle',
       mode: 'fast', activeModelPool: [], roundRobinIndex: 0, tasks: workers };
     const ok13 = await runner.executePipeline(p13, t13Repo);
-    check13(ok13 && workers.every(t => t.status === 'completed'), 'all three fake CLI workers must complete');
+    check13(ok13 && workers.every(t => t.status === 'completed'), 'all four fake CLI workers must complete');
     const promptFor = (cli: string) => fs.readFileSync(path.join(capture, cli), 'utf8');
     const memoryHeader = 'SantaClaude Memory: approved, relevant to this turn';
     const occurrences = (haystack: string, needle: string) => haystack.split(needle).length - 1;
-    for (const cli of ['agy', 'muse']) {
+    for (const cli of ['agy', 'muse', 'codex']) {
       const prompt = promptFor(cli);
       for (const expected of [`PROMPT ${cli}`, 'SantaClaude Worker Context', baseSha, 'tracked.txt',
         'NOT in your worktree', 'SantaClaude Policy', 'FAKE SKILL BODY']) {

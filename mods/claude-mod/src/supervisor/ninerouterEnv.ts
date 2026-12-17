@@ -61,33 +61,32 @@ export function providerServerUrl(env: NodeJS.ProcessEnv = process.env, home?: s
 }
 
 const CUSTOM_PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-const RESERVED_PROVIDER_IDS = new Set(['agy', 'muse', 'claude']);
+const RESERVED_PROVIDER_IDS = new Set(['agy', 'muse', 'claude', 'codex']);
 
-function configFilePath(env: NodeJS.ProcessEnv): string {
-  const explicit = (env.SANTAWORK_CONFIG || '').trim();
-  if (explicit) return explicit;
+function configFilePath(env: NodeJS.ProcessEnv, home?: string): string {
   const root = env.SANTAWORK_ROOT || env.SANTACLAUDE_ROOT
     || [path.resolve(__dirname, '..', '..', '..', '..'), path.resolve(__dirname, '..', '..', '..'),
-        path.join(env.HOME || os.homedir(), 'projects', 'SantaWork')]
+        path.join(home || env.HOME || os.homedir(), 'projects', 'SantaWork')]
       .find(hasSantaConfig)
     || path.resolve(__dirname, '..', '..', '..', '..');
   return santaConfigPath(root);
 }
 
 /** Configured custom provider for an id from santawork.json (invalid/reserved ids are ignored). */
-export function findCustomProvider(id: string, env: NodeJS.ProcessEnv = process.env): CustomProviderConfig | null {
+export function findCustomProvider(id: string, env: NodeJS.ProcessEnv = process.env, home?: string): CustomProviderConfig | null {
   if (!CUSTOM_PROVIDER_ID_RE.test(id) || RESERVED_PROVIDER_IDS.has(id)) return null;
-  const raw = readSantaConfig(env);
+  const raw = readSantaConfig(env, home);
   for (const cp of (Array.isArray(raw?.custom_providers) ? raw.custom_providers : [])) {
-    if (cp?.id === id && typeof cp.base_url === 'string' && cp.base_url) return cp as CustomProviderConfig;
+    if (cp?.id === id && cp.enabled !== false && typeof cp.base_url === 'string' && cp.base_url) return cp as CustomProviderConfig;
   }
   return null;
 }
 
 /** Raw santawork.json at the path findCustomProvider reads; {} when it is missing or malformed. */
-export function readSantaConfig(env: NodeJS.ProcessEnv = process.env): any {
+export function readSantaConfig(env: NodeJS.ProcessEnv = process.env, home?: string): any {
   try {
-    const raw = JSON.parse(fs.readFileSync(configFilePath(env), 'utf8'));
+    const file = (env.SANTAWORK_CONFIG || '').trim() || configFilePath(env, home);
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     return raw && typeof raw === 'object' ? raw : {};
   } catch {
     return {};
@@ -108,16 +107,29 @@ export function configuredCliPath(cli: 'pi' | 'maki', env: NodeJS.ProcessEnv = p
  * response_language in the SantaWork config ($SANTAWORK_CONFIG, then ~/.santawork/config.json, then the
  * checkout's santawork.json; same order as render-harness.cjs and boss_policy.py) > English.
  */
-export function responseLanguage(env: NodeJS.ProcessEnv = process.env): string {
+export function responseLanguage(env: NodeJS.ProcessEnv = process.env, home?: string): string {
+  const language = (value: string) => /^auto$/i.test(value) ? 'auto' : value;
   const fromEnv = (env.SANTAWORK_RESPONSE_LANGUAGE || '').trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return language(fromEnv);
   const explicit = (env.SANTAWORK_CONFIG || '').trim();
-  for (const file of [explicit, path.join(santaworkHome(env), 'config.json'), configFilePath(env)].filter(Boolean)) {
+  for (const file of [explicit, path.join(santaworkHome(env, home), 'config.json'), configFilePath(env, home)].filter(Boolean)) {
     let raw: unknown;
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8'))?.response_language; } catch { /* unreadable: the next source decides */ }
-    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+    if (typeof raw === 'string' && raw.trim()) return language(raw.trim());
   }
   return 'English';
+}
+
+export function meshMasterServicesHost(env: NodeJS.ProcessEnv = process.env, home?: string): string | undefined {
+  const override = (env.SANTAWORK_SERVICES_HOST || env.SANTA_SERVICES_HOST || '').trim();
+  if (override) return override;
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(santaworkHome(env, home), 'mesh.json'), 'utf8'));
+    if (state?.role !== 'master' && state?.role !== 'peer') return undefined;
+    const url = new URL(state.master_url || (state.role === 'master' ? state.advertise_url : ''));
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.hostname || undefined;
+  } catch {}
+  return undefined;
 }
 
 export type NinerouterResolverResult = { env: NinerouterEnv } | { error: string };

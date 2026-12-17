@@ -21,8 +21,8 @@ const root = tmp('sw-root-');
 const bin = tmp('sw-bin-');
 const argsDir = tmp('sw-args-');
 fs.mkdirSync(path.join(root, 'config'));
-const rot = ['auth', 'bad', 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+const rot = ['auth', 'bad', 'good'].map(model => ({ provider: 'claude', model, weight: 1 }));
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: rot } }, shared_pool: { rotation: rot }, engine_policy: { step_timeout_seconds: 60 },
 }));
 // stub CLI: argv is `--print --model <m> ...`; every argv is recorded so tests can assert the real flags.
@@ -31,7 +31,7 @@ fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
 fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
 printf '%s\\0' "$@" > "${argsDir}/$3.args"
 cat > "${argsDir}/$3.prompt"
-find "$HOME/.santaclaude/mcp-configs" -type f > "${argsDir}/$3.mcpls" 2>/dev/null
+find "$HOME/.santawork/mcp-configs" -type f > "${argsDir}/$3.mcpls" 2>/dev/null
 echo '[claude-code:unrecognized_model] {"model":"'$3'","query_source":"sdk"}' >&2
 case "$3" in
   mcp-hold*) : > "${argsDir}/$3.ready"
@@ -75,17 +75,17 @@ fs.writeFileSync(path.join(claudeCfgDir, '.claude.json'), JSON.stringify({ mcpSe
 
 stripInheritedEnv();
 process.env.HOME = home;
-process.env.SANTACLAUDE_ROOT = root;
+process.env.SANTAWORK_ROOT = root;
 process.env.PATH = `${bin}:${process.env.PATH}`;
 process.env.CLAUDE_CONFIG_DIR = claudeCfgDir; // never the real ~/.claude.json
-const mcpDir = path.join(home, '.santaclaude', 'mcp-configs');
+const mcpDir = path.join(home, '.santawork', 'mcp-configs');
 
 const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist', 'supervisor');
 const { SupervisorBridge } = require(path.join(DIST, 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'dagRunner.js'));
 const { StreamJsonLog, stderrLines, appendLog } = require(path.join(DIST, 'workerOutput.js'));
 
-const badge = model => ({ provider: 'a', model, effort: 'low', backend: '9router' });
+const badge = model => ({ provider: 'claude', model, effort: 'low', backend: 'direct' });
 const llm = (id, model) => ({ id, title: id, type: 'llm_worker', prompt: 'do it', scope: [], dependsOn: [], status: 'pending', liveLog: [], modelBadge: badge(model) });
 const pipeline = tasks => ({ pipelineId: `pipe_w_${Math.random().toString(36).slice(2)}`, name: 't', status: 'idle', mode: 'fast', activeModelPool: [], roundRobinIndex: 0, tasks });
 const dependent = id => ({ ...llm(id, 'good'), dependsOn: ['first'] });
@@ -212,7 +212,7 @@ const mcpConfigPathOf = a => {
   const value = a[i + 1] || '';
   // OLD CODE FAILS HERE: the value was the inline literal {"mcpServers":{}}, never a file path
   assert.ok(path.isAbsolute(value), 'a task with mcpServers must get --mcp-config <absolute file path>, not inline JSON');
-  assert.ok(value.startsWith(mcpDir + path.sep), 'the config file must live under $HOME/.santaclaude/mcp-configs');
+  assert.ok(value.startsWith(mcpDir + path.sep), 'the config file must live under $HOME/.santawork/mcp-configs');
   return value;
 };
 // Parse without letting a SyntaxError message echo file content into the test output.
@@ -436,8 +436,8 @@ test('each worker attempt gets its own run token and never inherits the boss key
 
 test('a swarm worker without a run token does not fall back to the boss key file', () => {
   const h = tmp('sw-keyhome-');
-  fs.mkdirSync(path.join(h, '.santaclaude'));
-  fs.writeFileSync(path.join(h, '.santaclaude', 'worker-memory.token'), 'adm_boss.key');
+  fs.mkdirSync(path.join(h, '.santawork'));
+  fs.writeFileSync(path.join(h, '.santawork', 'worker-memory.token'), 'adm_boss.key');
   const { SantaServicesBridge } = require(path.join(__dirname, '..', 'mods/claude-mod', 'dist', 'services', 'bridgeClient.js'));
   const saved = { HOME: process.env.HOME, SANTA_SWARM: process.env.SANTA_SWARM };
   process.env.HOME = h;

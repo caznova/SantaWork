@@ -27,7 +27,7 @@ const bin = tmp('jev-bin-');
 const ran = tmp('jev-ran-');
 const calls = path.join(ran, 'jev-calls.jsonl');   // every stdin payload the stub saw
 const runs = path.join(ran, 'runs');
-const configPath = path.join(root, 'config', 'santaclaude.json');
+const configPath = path.join(root, 'config', 'santawork.json');
 const OPUS = 'claude-opus-5-5-high';
 const ARGON = 'gemini-4-argon-high';
 const ASTRA = 'gpt-6-astra[1m]';
@@ -46,7 +46,7 @@ const cards = [
   {
     title: 'Code Review',
     names: [{ name: 'review', description: 'Code review of a diff' }],
-    models: [{ provider: 'a', model: ASTRA }],
+    models: [{ provider: 'claude', model: ASTRA }],
   },
   {
     names: [{ name: 'general' }], // falls back to name itself when neither name.description nor card.description is set
@@ -97,7 +97,7 @@ process.stdin.on('end', () => {
   fs.appendFileSync(process.env.JEV_STUB_LOG, raw + '\\n');
   const mode = process.env.JEV_STUB_MODE || 'ok';
   const nrErr = process.env.JEV_STUB_NR_ERROR || undefined;
-  const route = process.env.JEV_STUB_ROUTE || '9router';
+  const route = process.env.JEV_STUB_ROUTE || 'opencode';
   if (mode === 'error') {
     process.stdout.write(JSON.stringify({ error: 'http_503', ...(nrErr ? { ninerouter_error: nrErr } : {}) }) + '\\n');
     return;
@@ -145,10 +145,10 @@ function run(spec, jevEnv = {}, cfgOpts = { jev: true }) {
   fs.rmSync(runs, { force: true });
   fs.rmSync(calls, { force: true });
   fs.rmSync(`${runs}.relay-once`, { force: true });
-  fs.rmSync(path.join(home, '.santaclaude', 'pinned-recent-failures.json'), { force: true });
-  fs.rmSync(path.join(home, '.santaclaude', 'pipelines'), { recursive: true, force: true });
+  fs.rmSync(path.join(home, '.santawork', 'pinned-recent-failures.json'), { force: true });
+  fs.rmSync(path.join(home, '.santawork', 'pipelines'), { recursive: true, force: true });
   const envMap = cleanEnv({
-    HOME: home, SANTACLAUDE_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
+    HOME: home, SANTAWORK_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
     SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1',
     SANTA_JEV_HELPER: path.join(bin, 'jev-stub'), JEV_STUB_LOG: calls,
     JEV_STUB_JOB: 'review', ...jevEnv,
@@ -161,7 +161,7 @@ function run(spec, jevEnv = {}, cfgOpts = { jev: true }) {
   let lines = [];
   try { lines = fs.readFileSync(runs, 'utf8').trim().split('\n').filter(Boolean); } catch {}
   const seen = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
-  const folder = path.join(home, '.santaclaude', 'pipelines');
+  const folder = path.join(home, '.santawork', 'pipelines');
   const snaps = fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => f.endsWith('.json')).map(f => path.join(folder, f)) : [];
   const logs = snaps.length ? Object.fromEntries(JSON.parse(fs.readFileSync(snaps[0], 'utf8')).tasks.map(t => [t.id, (t.live_log || []).join('\n')])) : {};
   return { out: out.stdout + out.stderr, lines, seen, logs };
@@ -232,10 +232,10 @@ async function assertUnitContract(t, startupDelayMs = 0) {
   assert.deepStrictEqual(r.error, 'http_503');
   restore();
 
-  // a job answer inside the options is accepted (9router route)
+  // a job answer inside the options is accepted (OpenCode route)
   restore = withMode('ok', { JEV_STUB_JOB: 'rca' });
   r = await pickJobWithJev('s', { rca: 'x', review: 'y' }, { timeoutMs: classificationDeadlineMs });
-  assert.deepStrictEqual(r, { job: 'rca', probability: 0.91, ms: 324, route: '9router' });
+  assert.deepStrictEqual(r, { job: 'rca', probability: 0.91, ms: 324, route: 'opencode' });
   restore();
 
   // null probability is preserved as null (not coerced to 0), and typesafe fallback carries ninerouterError
@@ -262,12 +262,12 @@ test('jev on: Jev picks a name even when the task asked for a different one, and
   assert.match(out, /all tasks passed/);
   assert.deepStrictEqual(lines, [`crit ${ASTRA}`]);
   assert.strictEqual(seen.length, 1);
-  assert.match(logs.crit, /jev → review \(card: Code Review, p=0\.91, 324 ms, via 9router\)/);
+  assert.match(logs.crit, /jev → review \(card: Code Review, p=0\.91, 324 ms, via opencode\)/);
   assert.match(logs.crit, /pool: pinned, job review \(card Code Review\)/);
   // and the attempt ledger record carries both the human line and structured fields
-  const ledger = fs.readFileSync(path.join(home, '.santaclaude', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const ledger = fs.readFileSync(path.join(home, '.santawork', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   const rec = ledger.filter(e => e.task_id === 'crit').pop();
-  assert.strictEqual(rec.jev, 'jev → review (card: Code Review, p=0.91, 324 ms, via 9router)');
+  assert.strictEqual(rec.jev, 'jev → review (card: Code Review, p=0.91, 324 ms, via opencode)');
   assert.strictEqual(rec.jev_name, 'review');
   assert.strictEqual(rec.jev_card, 'Code Review');
   assert.strictEqual(rec.jev_p, 0.91);
@@ -299,32 +299,20 @@ test('jev on: the egress is exactly the title, the first 500 prompt chars and th
   assert.strictEqual(JSON.stringify(p).includes('sk-'), false);
 });
 
-test('jev on with committed example seed names: helper receives all 30 names and picking an alias uses its card', () => {
-  const repoCfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'santaclaude-example.json'), 'utf8'));
-  const seedCards = structuredClone(repoCfg.mode_routes.pinned.cards);
-  const debugCard = seedCards.find(card => card.title === 'critical-debug');
-  debugCard.models = [
-    { provider: 'agy', model: 'gemini-4-argon' },
-    ...debugCard.models.filter(model => model.provider !== 'agy'),
-  ];
+test('SantaWork example passes its general job description to the decision helper', () => {
+  const seed = require('../config/santawork-example.json');
+  const seedCards = structuredClone(seed.mode_routes.pinned.cards);
+  seedCards[0].models = [{ provider: 'agy', model: 'gemini-4-argon' }];
   const { out, lines, seen, logs } = run(
     { tasks: [task('seed-task')] },
-    { JEV_STUB_JOB: 'flaky-test' },
+    { JEV_STUB_JOB: 'general' },
     { jev: true, defaultJob: 'general', customCards: seedCards }
   );
   assert.match(out, /all tasks passed/);
   assert.strictEqual(seen.length, 1);
-  const optKeys = Object.keys(seen[0].options);
-  assert.strictEqual(optKeys.length, 30, `expected 30 seed names, got ${optKeys.length}`);
-  assert.match(seen[0].options['coding'], /\S/);
-  assert.match(seen[0].options['boss-work'], /\S/);
-  assert.strictEqual(seen[0].options['flaky-test'], 'A test that passes and fails intermittently; find the nondeterminism.');
-  assert.strictEqual(seen[0].options['regression'], 'Something that used to work broke after a change; bisect and fix with a regression test.');
-  // flaky-test draws from the critical-debug card, not another job's models.
-  assert.strictEqual(lines.length, 1);
-  assert.ok(debugCard.models.some(m => lines[0] === `seed-task ${m.model}${m.provider === 'agy' ? '-high' : ''}`));
-  assert.match(logs['seed-task'], /jev → flaky-test \(card: critical-debug, p=0\.91, 324 ms, via 9router\)/);
-  assert.match(logs['seed-task'], /pool: pinned, job flaky-test \(card critical-debug\)/);
+  assert.deepStrictEqual(seen[0].options, { general: seedCards[0].names[0].description });
+  assert.match(lines[0], /^seed-task gemini-4-argon-(low|medium|high)$/);
+  assert.match(logs['seed-task'], /jev → general \(card: general, p=0\.91, 324 ms, via opencode\)/);
 });
 
 test('jev on with >254 names: refuses to call Jev and falls back with reason too_many_names', () => {
@@ -339,7 +327,7 @@ test('jev on with >254 names: refuses to call Jev and falls back with reason too
   assert.strictEqual(seen.length, 0, 'Jev must NOT be called when total names > 254');
   assert.deepStrictEqual(lines, [`big ${OPUS}`]);
   assert.match(logs.big, /jev unavailable \(too_many_names\) -> job job-0/);
-  const ledger = fs.readFileSync(path.join(home, '.santaclaude', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const ledger = fs.readFileSync(path.join(home, '.santawork', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   const rec = ledger.filter(e => e.task_id === 'big').pop();
   assert.strictEqual(rec.jev_fallback, 'too_many_names');
   assert.strictEqual(rec.jev, 'jev unavailable (too_many_names) -> job job-0');
@@ -350,11 +338,11 @@ test('jev on: a "none" answer falls back to the task job, and to default_job whe
   assert.match(hinted.out, /all tasks passed/);
   assert.strictEqual(hinted.lines.length, 1);
   assert.ok([`crit ${OPUS}`, `crit ${ARGON}`].includes(hinted.lines[0])); // rca, not review
-  assert.match(hinted.logs.crit, /jev → rca \(card: Root Cause, p=0\.40, 324 ms, via 9router, jev chose none -> suggested job\)/);
+  assert.match(hinted.logs.crit, /jev → rca \(card: Root Cause, p=0\.40, 324 ms, via opencode, jev chose none -> suggested job\)/);
   const unhinted = run({ tasks: [task('crit')] }, { JEV_STUB_JOB: 'none' });
   assert.match(unhinted.out, /all tasks passed/);
   assert.deepStrictEqual(unhinted.lines, [`crit ${ARGON}`]);  // default_job = general
-  assert.match(unhinted.logs.crit, /jev → general \(card: general, p=0\.40, 324 ms, via 9router, jev chose none -> default_job\)/);
+  assert.match(unhinted.logs.crit, /jev → general \(card: general, p=0\.40, 324 ms, via opencode, jev chose none -> default_job\)/);
 });
 
 test('jev on: a helper error or timeout falls back and says so in the live log', () => {
@@ -372,10 +360,9 @@ test('jev on: a helper error or timeout falls back and says so in the live log',
   assert.match(failed.out, /COMPLETED/);
 });
 
-test('jev on: 9router primary route, 9router failure -> TypeSafe fallback, both failing, outside options, and zero key leakage', () => {
+test('jev on: default OpenCode primary route, OpenCode failure -> TypeSafe fallback, both failing, outside options, and zero key leakage', () => {
   // Run the REAL python helper (mods/claude-mod/scripts/jev_job_pick.py) with an injected fake jev_choice.py
-  // (no network, fake keys) to verify the full 9router -> TypeSafe fallback chain through the runner.
-  const nrKey = 'sk-9router-secret-test-key-never-log';
+  // (no network, fake keys) to verify the full OpenCode -> TypeSafe fallback chain through the runner.
   const tsKey = 'sk-typesafe-secret-test-key-never-log';
   const fakeJev = path.join(tmp('jev-fake-'), 'jev_choice.py');
   fs.writeFileSync(fakeJev, `
@@ -386,20 +373,18 @@ class JevUnavailable(Exception):
 class _Pick:
     def __init__(self, choice, p):
         self.choice, self.probability = choice, p
-def lookup_ninerouter():
-    return "http://127.0.0.1:20128/v1/systemone", "${nrKey}"
-def lookup_key():
+def lookup_key(**kw):
     return "${tsKey}"
 class JevChoiceSelector:
     def __init__(self, key, *, endpoint="https://api.typesafe.ai/v1/systemone", model="jev-latest", **kw):
-        assert key in ("${nrKey}", "${tsKey}")
+        assert key in ("public", "${tsKey}")
         self.endpoint = endpoint
         self.model = model
     def choose(self, state, qid, instructions, options, none_option):
         scenario = os.environ.get("FAKE_SCENARIO", "nr_ok")
-        is_nr = "127.0.0.1:20128" in self.endpoint
+        is_nr = self.endpoint == "https://opencode.ai/zen/v1/systemone"
         if scenario == "nr_ok":
-            assert is_nr and self.model == "oc/jev-1.13-free"
+            assert is_nr and self.model == "jev-1.13-free"
             return _Pick("review", 0.93)
         if scenario == "nr_null_prob":
             assert is_nr
@@ -418,41 +403,40 @@ class JevChoiceSelector:
         raise JevUnavailable("unexpected_scenario")
 `);
   const checkNoKeys = (res) => {
-    const ledgerRaw = fs.existsSync(path.join(home, '.santaclaude', 'model-attempts.jsonl'))
-      ? fs.readFileSync(path.join(home, '.santaclaude', 'model-attempts.jsonl'), 'utf8') : '';
+    const ledgerRaw = fs.existsSync(path.join(home, '.santawork', 'model-attempts.jsonl'))
+      ? fs.readFileSync(path.join(home, '.santawork', 'model-attempts.jsonl'), 'utf8') : '';
     const combined = `${res.out}\n${Object.values(res.logs).join('\n')}\n${ledgerRaw}`;
-    assert.strictEqual(combined.includes(nrKey), false, '9router key leaked');
     assert.strictEqual(combined.includes(tsKey), false, 'TypeSafe key leaked');
   };
 
-  // 1. 9router succeeds
+  // 1. OpenCode succeeds
   let res = run(
     { tasks: [task('nr-ok', { job: 'rca' })] },
     { SANTA_JEV_HELPER: null, SANTA_JEV_CHOICE_PY: fakeJev, FAKE_SCENARIO: 'nr_ok' }
   );
   assert.match(res.out, /all tasks passed/);
   assert.deepStrictEqual(res.lines, [`nr-ok ${ASTRA}`]);
-  assert.match(res.logs['nr-ok'], /jev → review \(card: Code Review, p=0\.93, \d+ ms, via 9router\)/);
-  assert.doesNotMatch(res.logs['nr-ok'], /jev via 9router failed/);
+  assert.match(res.logs['nr-ok'], /jev → review \(card: Code Review, p=0\.93, \d+ ms, via opencode\)/);
+  assert.doesNotMatch(res.logs['nr-ok'], /jev primary failed/);
   checkNoKeys(res);
 
-  // 2. 9router succeeds with null probability -> logs p=?
+  // 2. OpenCode succeeds with null probability -> logs p=?
   res = run(
     { tasks: [task('nr-nullp', { job: 'rca' })] },
     { SANTA_JEV_HELPER: null, SANTA_JEV_CHOICE_PY: fakeJev, FAKE_SCENARIO: 'nr_null_prob' }
   );
   assert.match(res.out, /all tasks passed/);
-  assert.match(res.logs['nr-nullp'], /jev → review \(card: Code Review, p=\?, \d+ ms, via 9router\)/);
+  assert.match(res.logs['nr-nullp'], /jev → review \(card: Code Review, p=\?, \d+ ms, via opencode\)/);
   checkNoKeys(res);
 
-  // 3. 9router fails (http_503) -> TypeSafe succeeds
+  // 3. OpenCode fails (http_503) -> TypeSafe succeeds
   res = run(
     { tasks: [task('nr-fallback', { job: 'rca' })] },
     { SANTA_JEV_HELPER: null, SANTA_JEV_CHOICE_PY: fakeJev, FAKE_SCENARIO: 'nr_fail_ts_ok' }
   );
   assert.match(res.out, /all tasks passed/);
   assert.deepStrictEqual(res.lines, [`nr-fallback ${ASTRA}`]);
-  assert.match(res.logs['nr-fallback'], /jev via 9router failed \(http_503\) -> typesafe/);
+  assert.match(res.logs['nr-fallback'], /jev primary failed \(http_503\) -> typesafe/);
   assert.match(res.logs['nr-fallback'], /jev → review \(card: Code Review, p=0\.88, \d+ ms, via typesafe\)/);
   checkNoKeys(res);
 
@@ -463,7 +447,7 @@ class JevChoiceSelector:
   );
   assert.match(res.out, /all tasks passed/);
   assert.deepStrictEqual(res.lines, [`both-fail ${ASTRA}`]);
-  assert.match(res.logs['both-fail'], /jev via 9router failed \(http_503\) -> typesafe/);
+  assert.match(res.logs['both-fail'], /jev primary failed \(http_503\) -> typesafe/);
   assert.match(res.logs['both-fail'], /jev unavailable \(http_502\) -> job review/);
   checkNoKeys(res);
 
@@ -474,7 +458,7 @@ class JevChoiceSelector:
   );
   assert.match(res.out, /all tasks passed/);
   assert.deepStrictEqual(res.lines, [`outside-fail ${ASTRA}`]);
-  assert.match(res.logs['outside-fail'], /jev via 9router failed \(choice_outside_options\) -> typesafe/);
+  assert.match(res.logs['outside-fail'], /jev primary failed \(choice_outside_options\) -> typesafe/);
   assert.match(res.logs['outside-fail'], /jev unavailable \(choice_outside_options\) -> job review/);
   checkNoKeys(res);
 });
@@ -502,7 +486,7 @@ test('jev off: the helper is never spawned and the task/spec job chain decides',
   const out = spawnSync(process.execPath, [path.join(DIST, 'index.js'), 'run', 'spec.json', '--foreground'], {
     cwd: r, encoding: 'utf8', timeout: 60000,
     env: cleanEnv({
-      HOME: home, SANTACLAUDE_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
+      HOME: home, SANTAWORK_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
       SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1',
       SANTA_JEV_HELPER: path.join(bin, 'jev-stub'), JEV_STUB_LOG: calls, JEV_STUB_JOB: 'rca',
     }),
@@ -525,7 +509,7 @@ test('jev on with no job anywhere: the pick-time check fails the task with the g
   const out = spawnSync(process.execPath, [path.join(DIST, 'index.js'), 'run', 'spec.json', '--foreground'], {
     cwd: r, encoding: 'utf8', timeout: 60000,
     env: cleanEnv({
-      HOME: home, SANTACLAUDE_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
+      HOME: home, SANTAWORK_ROOT: root, PATH: `${bin}:${process.env.PATH}`,
       SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1',
       SANTA_JEV_HELPER: path.join(bin, 'jev-stub'), JEV_STUB_LOG: calls, JEV_STUB_JOB: 'none',
     }),

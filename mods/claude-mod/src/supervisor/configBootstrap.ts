@@ -10,7 +10,8 @@ export function hasSantaConfig(root: string): boolean {
 
 /** SantaWork state home: SANTAWORK_HOME, else <home|~>/.santawork. */
 export function santaworkHome(env: NodeJS.ProcessEnv = process.env, home?: string): string {
-  return env.SANTAWORK_HOME || path.join(home || env.HOME || os.homedir(), '.santawork');
+  const explicit = env.SANTAWORK_HOME?.trim();
+  return explicit ? path.resolve(explicit) : path.join(home || env.HOME || os.homedir(), '.santawork');
 }
 
 export function santaConfigPath(root: string): string {

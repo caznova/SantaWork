@@ -1,11 +1,14 @@
-"""Regression coverage for the automatic code-index watcher provisioner."""
+"""Regression coverage for the built-in Code Index watcher provisioner (scripts/ensure-project-watcher.py)."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -19,156 +22,107 @@ def git(*args: str, cwd: Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-class ProvisioningHarness(unittest.TestCase):
-    """Run git for real while recording every external provisioner command."""
+class _RecordingServer(BaseHTTPRequestHandler):
+    requests: list[tuple[str, str, dict]] = []
+    status_code: int = 200
+    auth: str | None = None
 
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or "0")
+        body = json.loads(self.rfile.read(length) or b"{}")
+        type(self).auth = self.headers.get("Authorization")
+        type(self).requests.append((self.command, self.path, body))
+        payload = json.dumps({"ok": True, "queued": True, "folder": body}).encode("utf-8")
+        self.send_response(type(self).status_code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+class BuiltinWatcherProvisionerTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.env = {"PATH": os.environ.get("PATH", os.defpath)}
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
-        self.home = self.base / "home"
-        self.home.mkdir()
-        self.calls: list[list[str]] = []
-        self.launchctl_calls: list[list[str]] = []
-        self.real_run = subprocess.run
-        self.patches = [
-            mock.patch.object(epw.Path, "home", return_value=self.home),
-            mock.patch.object(epw, "is_temp_path", return_value=False),
-            mock.patch.object(epw, "CODE_INDEX_URL", "http://127.0.0.1:9"),
-        ]
-        for patch in self.patches:
-            patch.start()
-
-        def fake_run(cmd, *args, **kwargs):
-            if cmd and cmd[0] == "git":
-                return self.real_run(cmd, *args, **kwargs)
-            self.calls.append(cmd)
-            if cmd and cmd[0] == "launchctl":
-                self.launchctl_calls.append(cmd)
-                return subprocess.CompletedProcess(cmd, 0, "", "")
-            return subprocess.CompletedProcess(cmd, 0, '{"generation": "fake"}', "")
-
-        self.subprocess_patch = mock.patch.object(epw.subprocess, "run", side_effect=fake_run)
-        self.subprocess_patch.start()
+        _RecordingServer.requests = []
+        _RecordingServer.status_code = 200
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _RecordingServer)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.port = self.httpd.server_address[1]
 
     def tearDown(self) -> None:
-        self.subprocess_patch.stop()
-        for patch in reversed(self.patches):
-            patch.stop()
-        self.tmp.cleanup()
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def test_resolves_saved_connection_and_default_port(self) -> None:
+        state = self.base / ".santawork"
+        state.mkdir()
+        with mock.patch.dict(os.environ, {**self.env, "HOME": str(self.base)}, clear=True):
+            self.assertEqual(epw.connection()["serverUrl"], "http://127.0.0.1:19898")
+            (state / "mod-config.json").write_text(json.dumps({"server_url": f"http://127.0.0.1:{self.port}"}))
+            self.assertEqual(epw.connection()["serverUrl"], f"http://127.0.0.1:{self.port}")
 
     def make_repo(self, name: str) -> Path:
         repo = self.base / name
-        repo.mkdir()
+        repo.mkdir(parents=True)
         git("init", "-q", cwd=repo)
-        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i", cwd=repo)
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init", cwd=repo)
         return repo
 
-    def create_sender_runtime(self) -> tuple[Path, Path, Path]:
-        python_bin, baseline, unity, _ = epw.sender_paths(self.home)
-        for path in (python_bin, baseline, unity):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("", encoding="utf-8")
-        return python_bin, baseline, unity
-
-    def write_host_identity(self, source_instance: str = "remote", worktree_id: str = "remote-main") -> None:
-        host_file = epw.santa_paths(self.home)[4]
-        host_file.parent.mkdir(parents=True, exist_ok=True)
-        host_file.write_text(json.dumps({"source_instance": source_instance, "worktree_id": worktree_id}), encoding="utf-8")
-
-
-class EphemeralRootTests(ProvisioningHarness):
-    def setUp(self) -> None:
-        super().setUp()
-        self.repo = self.make_repo("proj")
-        self.worktree = self.repo / ".worktrees" / "task_a"
-        git("worktree", "add", "-q", str(self.worktree), cwd=self.repo)
-
-    def test_linked_worktree_is_skipped(self) -> None:
-        res = epw.ensure_watcher(str(self.worktree))
-        self.assertTrue(res.get("skipped"), res)
-        self.assertEqual(self.launchctl_calls, [])
-
-
-class HostIdentityTests(ProvisioningHarness):
-    def test_unknown_home_without_host_file_refuses_before_writing(self) -> None:
+    def test_linked_worktree_and_temp_paths_are_skipped(self) -> None:
         repo = self.make_repo("proj")
+        wt = self.base / "linked"
+        git("worktree", "add", "-q", str(wt), cwd=repo)
 
-        res = epw.ensure_watcher(str(repo))
+        with mock.patch.object(epw, "is_temp_path", return_value=False):
+            res_wt = epw.ensure_watcher(str(wt))
+        self.assertTrue(res_wt.get("skipped"), res_wt)
+        self.assertEqual(_RecordingServer.requests, [])
 
-        self.assertEqual(res["reason"], "unknown host identity, write ~/.santaclaude/code-index/host.json")
-        self.assertFalse(epw.santa_paths(self.home)[1].exists())
-        self.assertFalse(epw.santa_paths(self.home)[3].exists())
-        self.assertEqual(self.calls, [])
+        # Temp paths are skipped before posting
+        res_tmp = epw.ensure_watcher(str(repo))
+        self.assertTrue(res_tmp.get("skipped"), res_tmp)
+        self.assertEqual(_RecordingServer.requests, [])
 
-    def test_host_file_sets_identity_and_sender_paths_under_home(self) -> None:
-        repo = self.make_repo("proj")
-        python_bin, baseline, _ = self.create_sender_runtime()
-        self.write_host_identity()
+    def test_registers_primary_checkout_and_normalizes_project_name(self) -> None:
+        repo = self.make_repo("Hermex")
+        subdir = repo / "src" / "nested"
+        subdir.mkdir(parents=True)
 
-        res = epw.ensure_watcher(str(repo))
+        with mock.patch.object(epw, "is_temp_path", return_value=False), \
+                mock.patch.dict(os.environ, {**self.env, "SANTAWORK_PORT": str(self.port), "SANTAWORK_AUTH_TOKEN": "test-token"}, clear=True):
+            res = epw.ensure_watcher(str(subdir))
 
         self.assertTrue(res["ok"], res)
-        config = json.loads(Path(res["config_path"]).read_text(encoding="utf-8"))
-        self.assertEqual(config["source_instance"], "remote")
-        self.assertEqual(config["worktree_id"], "remote-main")
-        self.assertEqual(config["admin_token_file"], str(self.home / ".code-index" / "admin.token"))
-        plist = Path(res["plist_path"]).read_text(encoding="utf-8")
-        self.assertIn(str(python_bin), plist)
-        self.assertIn(str(baseline), plist)
-        self.assertIn(str(self.home / "work" / "code-index-vm"), plist)
-        self.assertTrue(any(call[:3] == [str(python_bin), str(baseline), "sync"] for call in self.calls))
+        self.assertEqual(res["project_id"], "hermex")
+        self.assertEqual(res["path"], str(repo.resolve()))
+        self.assertEqual(len(_RecordingServer.requests), 1)
+        self.assertEqual(_RecordingServer.auth, "Bearer test-token")
+        method, path, body = _RecordingServer.requests[0]
+        self.assertEqual((method, path), ("POST", "/api/central/code-index/api/v1/watchers/add"))
+        self.assertEqual(body, {"path": str(repo.resolve()), "project_id": "hermex"})
 
-    def test_runtime_missing_skips_without_writing_a_plist(self) -> None:
-        repo = self.make_repo("proj")
-        self.write_host_identity()
+    def test_explicit_id_and_ephemeral_task_skip_and_offline_graceful(self) -> None:
+        repo = self.make_repo("MyRepo")
+        with mock.patch.object(epw, "is_temp_path", return_value=False), \
+                mock.patch.dict(os.environ, {**self.env, "SANTAWORK_PORT": str(self.port)}, clear=True):
+            skipped = epw.ensure_watcher(str(repo), project_id="task_123")
+            self.assertTrue(skipped.get("skipped"))
+            ok = epw.ensure_watcher(str(repo), project_id="custom-id")
+            self.assertTrue(ok["ok"])
+            self.assertEqual(ok["project_id"], "custom-id")
 
-        res = epw.ensure_watcher(str(repo))
-
-        self.assertEqual(res["reason"], "sender runtime missing")
-        self.assertFalse((epw.santa_paths(self.home)[1] / "proj.json").exists())
-        self.assertFalse((epw.santa_paths(self.home)[3] / "io.santaclaude.codeindex.watcher.proj.plist").exists())
-        self.assertEqual(self.calls, [])
-
-    def test_mac_defaults_without_host_file_are_unchanged(self) -> None:
-        repo = self.make_repo("proj")
-        python_bin, baseline, _ = self.create_sender_runtime()
-        with mock.patch.object(epw, "MAC_HOME", self.home):
-            res = epw.ensure_watcher(str(repo))
-
-        self.assertTrue(res["ok"], res)
-        config = json.loads(Path(res["config_path"]).read_text(encoding="utf-8"))
-        self.assertEqual(config["source_instance"], "operator-mac")
-        self.assertEqual(config["worktree_id"], "main")
-        self.assertEqual(config["admin_token_file"], str(self.home / ".code-index" / "admin.token"))
-        plist = Path(res["plist_path"]).read_text(encoding="utf-8")
-        self.assertIn(str(python_bin), plist)
-        self.assertIn(str(baseline), plist)
-
-    def test_explicit_identity_flags_override_host_file(self) -> None:
-        repo = self.make_repo("proj")
-        self.create_sender_runtime()
-        self.write_host_identity()
-
-        res = epw.ensure_watcher(str(repo), worktree_id="manual", source_instance="manual-host")
-
-        config = json.loads(Path(res["config_path"]).read_text(encoding="utf-8"))
-        self.assertEqual(config["source_instance"], "manual-host")
-        self.assertEqual(config["worktree_id"], "manual")
-
-
-class UnitySenderSelectionTests(ProvisioningHarness):
-    def test_unity_repo_uses_unity_sender(self) -> None:
-        repo = self.make_repo("unityrepo")
-        (repo / "ProjectSettings").mkdir()
-        (repo / "ProjectSettings" / "ProjectVersion.txt").write_text("m_EditorVersion: 6000.2.1f1\n", encoding="utf-8")
-        python_bin, _, unity = self.create_sender_runtime()
-        self.write_host_identity()
-
-        res = epw.ensure_watcher(str(repo))
-
-        self.assertTrue(res["ok"], res)
-        self.assertEqual(res["sync_script"], str(unity))
-        self.assertTrue(any(call[:3] == [str(python_bin), str(unity), "sync"] for call in self.calls))
+        with mock.patch.object(epw, "is_temp_path", return_value=False), \
+                mock.patch.dict(os.environ, {**self.env, "SANTAWORK_SERVER_URL": "http://127.0.0.1:9"}, clear=True):
+            offline = epw.ensure_watcher(str(repo))
+            self.assertFalse(offline["ok"])
+            self.assertIn("error", offline)
 
 
 if __name__ == "__main__":

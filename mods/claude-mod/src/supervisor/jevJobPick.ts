@@ -23,14 +23,14 @@ import { workerBaseEnv } from '../memory/memoryContext';
  * Injection point for tests: SANTA_JEV_HELPER = path to an executable that is run instead of
  * `<python> jev_job_pick.py` (same stdin/stdout contract). SANTA_JEV_PYTHON overrides /usr/bin/python3.
  */
-export type JevRoute = 'opencode' | '9router' | 'typesafe' | 'custom';
-const ROUTES: readonly JevRoute[] = ['opencode', '9router', 'typesafe', 'custom'];
+export type JevRoute = 'gemini' | 'opencode' | '9router' | 'typesafe' | 'vercel' | 'custom';
+const ROUTES: readonly JevRoute[] = ['gemini', 'opencode', '9router', 'typesafe', 'vercel', 'custom'];
 
 export interface JevJobPick {
   job: string | null;
   probability: number | null;
   ms: number;
-  /** which route answered ('opencode' | '9router' | 'typesafe' | 'custom') */
+  /** which route answered ('gemini' | 'opencode' | '9router' | 'typesafe' | 'vercel' | 'custom') */
   route?: JevRoute;
   /** short reason when the primary route failed before falling back to TypeSafe */
   ninerouterError?: string;
@@ -72,6 +72,11 @@ export function pickJobWithJev(stateText: string, options: Record<string, string
     // The helper reads the jev block (provider/endpoint/model) from the config itself.
     const configPath = process.env.SANTAWORK_CONFIG || opts.configPath;
     if (configPath) env.SANTAWORK_CONFIG = configPath;
+    if (!override) {
+      for (const key of ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENCODE_API_KEY', 'TYPESAFE_API_KEY']) {
+        if (process.env[key]) env[key] = process.env[key];
+      }
+    }
 
     let child: ReturnType<typeof spawn>;
     try { child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'], env }); }

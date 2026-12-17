@@ -16,7 +16,7 @@ const { providerEligible } = require('../mods/claude-mod/dist/supervisor/taskPro
 
 const tmp = p => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const write = (dir, cfg) => {
-  const file = path.join(dir, 'santaclaude.json');
+  const file = path.join(dir, 'santawork.json');
   fs.writeFileSync(file, JSON.stringify(cfg));
   return file;
 };
@@ -39,51 +39,50 @@ test('router picks up a config edit without being recreated', () => {
   assert.strictEqual(r.next('fast', 'x').model, 'beta');  // config order, not the weight, decides the first turn
 });
 
-test('legacy gateway prefixes normalize to provider a and obey provider filters', () => {
+test('custom provider ids are preserved and obey provider filters', () => {
   const dir = tmp('mr-');
   const file = write(dir, cfg([{ provider: 'glm', model: 'glm-5.3-flash', weight: 1 }]));
   const badge = new ModelRouter(file, dir).pool('fast')[0];
-  assert.strictEqual(badge.provider, 'a');
-  assert.strictEqual(providerEligible({ allowProviders: ['a'] }, badge), true);
-  assert.strictEqual(providerEligible({ excludeProviders: ['a'] }, badge), false);
+  assert.strictEqual(badge.provider, 'glm');
+  assert.strictEqual(providerEligible({ allowProviders: ['glm'] }, badge), true);
+  assert.strictEqual(providerEligible({ excludeProviders: ['glm'] }, badge), false);
 });
 
-test('claude-* gateway models are skipped by the default Claude harness', () => {
+test('claude-* gateway models are allowed on both Pi and Maki backend harnesses without CLI restrictions', () => {
   const dir = tmp('mr-');
   const file = write(dir, cfg([{ model: 'claude-opus-5-5' }, { model: 'glm-5.3-flash' }]));
-  assert.deepStrictEqual(new ModelRouter(file, dir).pool('fast').map(m => m.model), ['glm-5.3-flash']);
+  assert.deepStrictEqual(new ModelRouter(file, dir).pool('fast').map(m => m.model), ['claude-opus-5-5', 'glm-5.3-flash']);
 });
 
-test('gateway models follow live backend changes in every pool, including relays', t => {
+test('gateway models stay eligible across live Pi and Maki backend switches, including relays', t => {
   const dir = tmp('mr-cli-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const pi = path.join(dir, 'pi');
+  const maki = path.join(dir, 'maki');
   fs.writeFileSync(pi, '#!/bin/sh\n', { mode: 0o700 });
+  fs.writeFileSync(maki, '#!/bin/sh\n', { mode: 0o700 });
   const models = ['claude-one', 'cc/claude-two', 'anthropic/three', 'vercel/anthropic/four', 'other'];
   const rotation = models.map(model => ({ provider: 'a', model }));
   const config = cfg(rotation);
   config.mode_routes.pinned = { cards: [{ names: ['review'], models: rotation }] };
   config.engine_policy = { default_cli: 'pi' };
   const file = write(dir, config);
-  const router = new ModelRouter(file, dir, { env: { SANTA_PI_BIN: pi }, rng: () => 0 });
-  for (const [i, cli] of ['pi', 'claude', 'pi'].entries()) {
+  const router = new ModelRouter(file, dir, { env: { SANTA_PI_BIN: pi, SANTA_MAKI_BIN: maki }, rng: () => 0 });
+  for (const [i, cli] of ['pi', 'maki', 'pi'].entries()) {
     config.engine_policy.default_cli = cli;
     write(dir, config);
     fs.utimesSync(file, 100 + i, 100 + i);
-    const expected = cli === 'pi' ? models : ['other'];
-    for (const [mode, scope] of [['fast', 'fast pool'], ['pinned', 'pinned card "review"']]) {
-      assert.deepStrictEqual(router.pool(mode, 'review').map(m => m.model), expected);
+    for (const [mode] of [['fast', 'fast pool'], ['pinned', 'pinned card "review"']]) {
+      assert.deepStrictEqual(router.pool(mode, 'review').map(m => m.model), models);
       let pick = router.next(mode, `run-${i}`, undefined, 'review');
       const tried = new Set();
-      for (const model of expected) {
+      for (const model of models) {
         assert.strictEqual(pick.model, model);
         tried.add(model);
         pick = router.failover(mode, pick, tried, undefined, 'review');
       }
       assert.strictEqual(pick, null);
-      for (const model of models.slice(0, -1)) {
-        assert.strictEqual(router.warnings().some(w => w.includes(`skipped a/${model} in ${scope}`)), cli === 'claude');
-      }
+      assert.strictEqual(router.warnings().length, 0);
     }
   }
 });
@@ -488,37 +487,32 @@ test('suffix strip + variant collapse + effort rules on load across fast and pin
   assert.ok(warns.some(w => w.includes('collapsed duplicate model agy/claude-opus-5-5 in pinned card "snippet-code"')));
 });
 
-test('pinned example fixture has 6 cards, 30 names, base model ids, and no load warnings', () => {
-  const repoCfg = path.join(__dirname, '..', 'config', 'santaclaude-example.json');
-  const seed = JSON.parse(fs.readFileSync(repoCfg, 'utf8'));
-  seed.mode_routes.pinned.jev = false;
-  const r = new ModelRouter(write(tmp('mr-seed-'), seed), tmp('mr-seed-state-'));
-  const pc = r.pinnedConfig();
-  assert.strictEqual(pc.cards.length, 6);
-  assert.strictEqual(pc.jobs.length, 30);
-  assert.strictEqual(r.fastEffort(), 'medium');
-  assert.strictEqual(pc.defaultJob, 'general');
-  assert.strictEqual(pc.defaultBoss, 'analysis-smart');
-  assert.strictEqual(r.cardForLabel(pc.defaultBoss)?.label, 'analysis-smart');
-  assert.strictEqual(pc.jev, false);
-  assert.deepStrictEqual(r.warnings(), []);
-  assert.strictEqual(r.cardForJob('rca')?.label, 'critical-debug');
-  assert.strictEqual(r.cardForJob('coding')?.label, 'engineering');
-  assert.strictEqual(r.cardForJob('review')?.label, 'analysis-smart');
-  for (const m of [...r.allPool('fast'), ...pc.cards.flatMap(c => c.models)]) {
-    assert.ok(!(m.provider === 'agy' && m.model.startsWith('claude-')), `unexpected agy/claude-* in fixture: ${m.provider}/${m.model}`);
-    if (m.provider === 'a') {
-      assert.ok(r.cliUsable(m.model, 'a', 'maki'), `model should be usable on maki: ${m.provider}/${m.model}`);
-    }
+test('SantaWork defaults keep OpenCode Jev and cap native Codex workers', () => {
+  for (const name of ['default', 'example']) {
+    const seed = require(`../config/santawork-${name}.json`);
+    const r = new ModelRouter(write(tmp('mr-seed-'), seed), tmp('mr-seed-state-'));
+    const pc = r.pinnedConfig();
+    assert.deepStrictEqual(pc.jobs, ['general']);
+    assert.strictEqual(r.fastEffort(), 'medium');
+    assert.strictEqual(pc.defaultJob, 'general');
+    assert.strictEqual(pc.defaultBoss, 'general');
+    assert.strictEqual(pc.jev, false);
+    assert.deepStrictEqual(r.warnings(), []);
+    assert.strictEqual(seed.engine_policy.cli_concurrency.codex, 4);
+    assert.deepStrictEqual(seed.jev, { provider: 'opencode', endpoint: 'https://opencode.ai/zen/v1/systemone',
+      model: 'jev-1.13-free', timeout_ms: 5000, proxy_ids: [] });
   }
-  // ccd is disabled in 9router since 2026-10-31, but the router still does not deny the ccd/* prefix.
-  assert.ok(r.cliUsable('ccd/claude-fable-5-1', 'a'));
-  assert.ok(r.cliUsable('ccd/claude-fable-5', 'a'));
-  assert.deepStrictEqual(r.allPool('pinned', 'review').map(m => `${m.provider}/${m.model}`), [
-    'a/cx/gpt-6.3-astra[1m]',
-    'a/cc/claude-fable-5-2',
-    'agy/gemini-4-neon',
-  ]);
+});
+
+test('subscription IDs are reserved; native Codex and Claude can share a pool with custom providers', () => {
+  const dir = tmp('mr-native-');
+  const config = cfg(['codex', 'claude', 'my-provider'].map(provider => ({ provider, model: 'test' })));
+  config.custom_providers = ['codex', 'claude', 'my-provider'].map(id => ({ id, base_url: 'http://example.test' }));
+  const r = new ModelRouter(write(dir, config), dir);
+  assert.deepStrictEqual(r.pool('fast').map(m => [m.provider, m.backend]),
+    [['codex', 'direct'], ['claude', 'direct'], ['my-provider', 'custom']]);
+  assert.deepStrictEqual(r.customProviders().map(p => p.id), ['my-provider']);
+  assert.strictEqual(r.warnings().length, 2);
 });
 
 // ---------------------------------------------------------------- enabled ticks

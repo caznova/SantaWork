@@ -38,7 +38,8 @@ export async function testMakiBackend(): Promise<void> {
       && cb.parseDefaultSwarmCli('claude') === 'maki' && cb.parseDefaultSwarmCli('MAKI') === 'maki'
       && cb.parseDefaultSwarmCli(undefined) === 'maki' && cb.parseDefaultSwarmCli(42) === 'maki', 'parseDefaultSwarmCli');
     check(cb.cliFor({ provider: 'a' }, 'maki') === 'maki' && cb.cliFor({ provider: 'agy' }, 'maki') === 'agy'
-      && cb.cliFor({ provider: 'muse' }, 'maki') === 'muse', 'cliFor maki keeps agy/muse native');
+      && cb.cliFor({ provider: 'muse' }, 'maki') === 'muse' && cb.cliFor({ provider: 'claude' }, 'maki') === 'claude'
+      && cb.cliFor({ provider: 'codex' }, 'maki') === 'codex', 'cliFor maki keeps native CLIs');
     check(cb.backendFor({ provider: 'a' }, 'maki').cli === 'maki' && cb.backendFor({ provider: 'a' }, 'maki').command === 'maki', 'backendFor maki');
     const emptyPath = path.join(t18, 'empty-bin');
     fs.mkdirSync(emptyPath);
@@ -220,7 +221,7 @@ export async function testMakiBackend(): Promise<void> {
         { home, defaultCli: 'maki', makiDir: { ...md, gatewayKey: undefined, allowedSkills: [] } });
       check(bare.env.SANTA_MAKI_GATEWAY_KEY === undefined && bare.env.SANTA_MAKI_ALLOWED_SKILLS === undefined, 'stale maki env removed');
       const claude = workerLaunch(task, 'pipe-maki', t18, { ...badge, provider: 'claude' }, '', '', null, 'run-maki', { home, defaultCli: 'maki' });
-      check(claude.command === 'claude' && claude.env.SANTA_MAKI_GATEWAY_KEY === undefined && claude.env.SANTA_MAKI_ALLOWED_SKILLS === undefined
+      check(path.basename(claude.command) === 'claude' && claude.env.SANTA_MAKI_GATEWAY_KEY === undefined && claude.env.SANTA_MAKI_ALLOWED_SKILLS === undefined
         && claude.env.XDG_CONFIG_HOME !== '/m/cfg', 'non-maki workers never get maki env');
     } finally {
       for (const [k, v] of [['SANTA_MAKI_GATEWAY_KEY', saved.key], ['SANTA_MAKI_ALLOWED_SKILLS', saved.skills], ['SANTA_MAKI_BIN', saved.bin]] as const) {
