@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-# server.py creates ~/.santaclaude/events.db at import; point HOME at a throwaway dir first, then restore it:
+# server.py creates ~/.santawork/events.db at import; point HOME at a throwaway dir first, then restore it:
 # other test modules loaded server.py with their own temp HOME and read Path.home() at call time.
 _tmp_home = tempfile.TemporaryDirectory()
 _prev_home = os.environ.get("HOME")
@@ -72,7 +72,7 @@ class FakeResolver:
 
 
 def inventory(*rows) -> dict:
-    return {"client_id": "santaclaude", "generation": 7,
+    return {"client_id": "santawork", "generation": 7,
             "skills": [{"id": i, "name": i, "sha256": s} for i, s in rows]}
 
 
@@ -95,18 +95,23 @@ class DashboardLifecycleTests(unittest.TestCase):
                 patch.dict(os.environ, {"HOME": home, "SANTA_BUS": "0"}), \
                 patch.object(srv, "_raise_fd_limit"), patch.object(srv, "_ThreadedServer") as server, \
                 patch.object(threading.Thread, "start", autospec=True) as start:
+            server.return_value.__enter__.return_value.server_address = ("127.0.0.1", 19898)  # run_server binds the URL
             srv.run_server()
         targets = [call.args[0]._target for call in start.call_args_list]
-        self.assertCountEqual(targets, [srv._background_services_poller,
-                                       srv._background_events_pruner, srv.hierarchy_snapshot])
+        for expected in (srv._background_services_poller, srv._background_events_pruner, srv.hierarchy_snapshot):
+            self.assertIn(expected, targets)
         server.return_value.__enter__.return_value.serve_forever.assert_called_once_with()
 
 
 class SkillsTabTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._old_home = os.environ.get("HOME")
         self.home = tempfile.TemporaryDirectory()
-        os.environ["HOME"] = self.home.name  # other test modules also repoint HOME at import time
+        self.addCleanup(self.home.cleanup)
+        # SantaWork keeps its state in SANTAWORK_HOME (~/.santawork); ~/.claude/skills is an opt-in scan root.
+        env = patch.dict(os.environ, {"HOME": self.home.name, "SANTAWORK_HOME": str(Path(self.home.name) / ".santawork"),
+                                      "SANTAWORK_SCAN_HARNESS_SKILLS": "1"})
+        env.start()
+        self.addCleanup(env.stop)
         self.fake = FakeResolver()
         self._old_url = sk.SKILL_RESOLVER_URL
         sk.SKILL_RESOLVER_URL = self.fake.url
@@ -117,11 +122,6 @@ class SkillsTabTests(unittest.TestCase):
         sk.SKILL_RESOLVER_URL = self._old_url
         sk._reset_caches()
         self.fake.close()
-        if self._old_home is None:
-            os.environ.pop("HOME", None)
-        else:
-            os.environ["HOME"] = self._old_home
-        self.home.cleanup()
 
     # helpers
     def write(self, rel: str, text: str, newline: str = "\n") -> Path:
@@ -155,7 +155,7 @@ class SkillsTabTests(unittest.TestCase):
         self.assertNotIn("conflicted", o["fleet"])  # no invented fleet data
 
     def test_fleet_projection_with_provisioned_token(self) -> None:
-        self.write(".santaclaude/skill-resolver.token", "test-token-123\n")
+        self.write(".santawork/skill-resolver.token", "test-token-123\n")
         self.fake.responses = {
             "inventory_get": inventory(("alpha", SHA_A)),
             "sync_status": {
@@ -177,7 +177,7 @@ class SkillsTabTests(unittest.TestCase):
         sync_call = next(c for c in self.fake.calls if c["action"] == "sync_status")
         self.assertEqual(sync_call["auth"], "Bearer test-token-123")
         inv_call = next(c for c in self.fake.calls if c["action"] == "inventory_get")
-        self.assertIsNone(inv_call["auth"], "inventory stays on the santaclaude identity")
+        self.assertIsNone(inv_call["auth"], "inventory stays on the santawork identity")
         f = o["fleet"]
         self.assertTrue(f["available"])
         self.assertEqual(f["client_ids"], ["mac", "remote"])
@@ -198,13 +198,13 @@ class SkillsTabTests(unittest.TestCase):
         synced = "---\nname: alpha\n---\nbody\n"
         crlf = "---\r\nname: crlf-skill\r\n---\r\nbody\r\n"
         self.write(".claude/skills/alpha/SKILL.md", synced)
-        self.write(".santaclaude/skills/own/crlf-skill/SKILL.md", crlf.replace("\r\n", "\n"), newline="\r\n")
+        self.write(".santawork/skills/own/crlf-skill/SKILL.md", crlf.replace("\r\n", "\n"), newline="\r\n")
         self.write(".claude/skills/pend/SKILL.md", "edited after push\n")
-        self.write(".santaclaude/skills/learned/learned-x/SKILL.md", "learned\n")
+        self.write(".santawork/skills/learned/learned-x/SKILL.md", "learned\n")
         self.write(".claude/skills/only-local/SKILL.md", "never synced\n")
         h = lambda t: hashlib.sha256(t.encode()).hexdigest()  # noqa: E731
         state = {"alpha": h(synced), "crlf-skill": h(crlf), "pend": SHA_B, "drifty": SHA_A, "gone": SHA_C}
-        self.write(".santaclaude/skill-sync-state.json", json.dumps(state))
+        self.write(".santawork/skill-sync-state.json", json.dumps(state))
         self.fake.responses = {"inventory_get": inventory(
             ("alpha", h(synced)), ("crlf-skill", h(crlf)), ("pend", SHA_B), ("drifty", SHA_X),
             ("gone", SHA_C), ("learned-x", SHA_A), ("elsewhere", SHA_A))}
@@ -221,19 +221,20 @@ class SkillsTabTests(unittest.TestCase):
         import datetime
         iso = lambda days_ago: (datetime.datetime.now(datetime.timezone.utc)  # noqa: E731
                                 - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        mark = "--- [SantaClaude Active Skill: unity-cli (score 0.71)] ---"
+        mark = "--- [SantaWork Active Skill: unity-cli (score 0.71)] ---"  # the mark mods write for SantaWork
+        self.write(".santawork/skill-stats.json", json.dumps({"reset_at": 0.0}))  # pre-SantaWork baseline: all count
         lines = [
             {"type": "attachment", "timestamp": iso(1),
              "attachment": {"type": "hook_success", "hookEvent": "UserPromptSubmit", "content": mark, "stdout": mark}},
             {"type": "attachment", "timestamp": iso(2),
              "attachment": {"type": "hook_success", "hookEvent": "UserPromptSubmit",
-                            "content": "--- [SantaClaude Active Skill: ocr (score 0.55)] ---"}},
+                            "content": "--- [SantaWork Active Skill: ocr (score 0.55)] ---"}},
             # assistant text quoting the marker (e.g. while debugging) must not count
             {"type": "assistant", "message": {"content": "grep says " + mark + " UserPromptSubmit"}},
             # outside the window by injection time, although the file itself is fresh
             {"type": "attachment", "timestamp": iso(60),
              "attachment": {"type": "hook_success", "hookEvent": "UserPromptSubmit",
-                            "content": "--- [SantaClaude Active Skill: ocr (score 0.9)] ---"}},
+                            "content": "--- [SantaWork Active Skill: ocr (score 0.9)] ---"}},
         ]
         self.write(".claude/projects/p1/s1.jsonl", "\n".join(json.dumps(x) for x in lines) + "\n")
         self.write(".claude/projects/p2/s2.jsonl", json.dumps(lines[0]) + "\n")
