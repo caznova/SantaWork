@@ -1,7 +1,7 @@
 """Mesh & Master tab service: `/api/mesh/<sub>` (server.py) and `/api/svc/mesh/<sub>` (tab).
 
-Trust boundary: `ping`, `topology-sync` and forwarded `set-master` come from other machines and must carry
-`Authorization: Bearer <mesh_secret>`; `accept-join` is authorised by a one-time invite token. Everything
+Trust boundary: `ping`, `topology-sync`, `config-sync` and forwarded `set-master` come from other machines and must
+carry `Authorization: Bearer <mesh_secret>`; `accept-join` is authorised by a one-time invite token. Everything
 else is local admin (same-origin checked by server.py). `mesh_secret` and invite tokens are never returned
 by admin endpoints.
 """
@@ -11,6 +11,7 @@ import threading
 from typing import Any
 
 import mesh_manager
+import mesh_config_sync
 from mesh_manager import MeshError, MeshManager
 
 _manager: MeshManager | None = None
@@ -49,7 +50,7 @@ def handle_api(method: str, path: str, query: dict, body: Any, headers: dict | N
     method = method.upper()
     body = body if isinstance(body, dict) else {}
     try:
-        if sub in ("ping", "topology-sync") or (sub == "set-master" and auth):
+        if sub in ("ping", "topology-sync", "config-sync") or (sub == "set-master" and auth):
             if not m.authorized(token):
                 return 401, {"error": "unauthorized", "message": "missing or invalid mesh bearer token"}
         if sub == "ping":
@@ -60,6 +61,12 @@ def handle_api(method: str, path: str, query: dict, body: Any, headers: dict | N
             return 200, m.ping()
         if sub == "topology-sync":
             return (200, m.topology_sync(body)) if method == "POST" else (405, {"error": "method_not_allowed"})
+        if sub in ("config-sync", "config-sync-now"):
+            if method != "POST":
+                return 405, {"error": "method_not_allowed"}
+            if sub == "config-sync":
+                return 200, mesh_config_sync.apply_incoming_sync(body, home=m.home, manager=m)
+            return 200, mesh_config_sync.sync_with_mesh_now(home=m.home, manager=m)
         if sub == "accept-join":
             return (200, m.accept_join(body)) if method == "POST" else (405, {"error": "method_not_allowed"})
         if sub == "set-master":
@@ -69,6 +76,11 @@ def handle_api(method: str, path: str, query: dict, body: Any, headers: dict | N
             return 200, res if "peers" in res else {"ok": True, **res, **{k: v for k, v in m.status().items() if k in ("role", "master_node_id", "master_epoch", "master_url")}}
         if sub == "status":
             return (200, m.status()) if method == "GET" else (405, {"error": "method_not_allowed"})
+        if sub == "nodes":
+            if method != "GET":
+                return 405, {"error": "method_not_allowed"}
+            st = m.status()
+            return 200, {"node_id": st["node_id"], "node_name": st["node_name"], "role": st["role"], "nodes": st["nodes"]}
         if sub == "peers":
             return (200, {"peers": m.status()["peers"]}) if method == "GET" else (405, {"error": "method_not_allowed"})
         if method != "POST":

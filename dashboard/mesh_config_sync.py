@@ -36,11 +36,11 @@ _bg_busy: set = set()
 
 
 def _state_path(home: Path | None) -> Path:
-    return (Path(home) if home is not None else svc_common.santaclaude_home()) / "mesh-config-sync.json"
+    return (Path(home) if home is not None else svc_common.santawork_home()) / "mesh-config-sync.json"
 
 
 def _secrets_path(home: Path | None) -> Path:
-    return (Path(home) if home is not None else svc_common.santaclaude_home()) / "provider-secrets.json"
+    return (Path(home) if home is not None else svc_common.santawork_home()) / "provider-secrets.json"
 
 
 def _read_state(home: Path | None) -> dict:
@@ -185,7 +185,7 @@ def _is_newer(a: dict, b: dict) -> bool:
 
 
 def local_digests(config_path=None, home=None, node_id=None) -> dict:
-    cpath, hpath = _cfg(config_path), (Path(home) if home is not None else svc_common.santaclaude_home())
+    cpath, hpath = _cfg(config_path), (Path(home) if home is not None else svc_common.santawork_home())
     settings = get_sync_settings(cpath)
     if not settings["enabled"]:
         return {}
@@ -350,7 +350,7 @@ def apply_incoming_sync(payload: dict, *, config_path=None, home=None, manager=N
     payload = payload if isinstance(payload, dict) else {}
     sections = payload.get("sections") if isinstance(payload.get("sections"), dict) else {}
     cpath = _cfg(config_path)
-    hpath = Path(home) if home is not None else svc_common.santaclaude_home()
+    hpath = Path(home) if home is not None else svc_common.santawork_home()
     settings = get_sync_settings(cpath)
     node_id = _node_id(manager)
     res = {"ok": True, "applied": [], "newer": {}}
@@ -405,7 +405,7 @@ def _post_sync(base_url: str, payload: dict, token: str) -> dict:
 
 def sync_with_mesh_now(config_path=None, home=None, manager=None, bump_sections=None) -> dict:
     cpath = _cfg(config_path)
-    hpath = Path(home) if home is not None else svc_common.santaclaude_home()
+    hpath = Path(home) if home is not None else svc_common.santawork_home()
     out = {"ok": True, "role": "standalone", "synced_nodes": 0, "applied": [], "pushed": [], "error": None}
     try:
         m = manager or _get_manager()
@@ -463,7 +463,7 @@ def _bg_worker(key: tuple) -> None:
 def trigger_sync_async(config_path=None, home=None, manager=None, bump_sections=None) -> None:
     try:
         cpath = str(_cfg(config_path))
-        hpath = str(Path(home) if home is not None else svc_common.santaclaude_home())
+        hpath = str(Path(home) if home is not None else svc_common.santawork_home())
         key = (cpath, hpath, manager)
         with _bg_lock:
             pending = _bg_pending.setdefault(key, set())

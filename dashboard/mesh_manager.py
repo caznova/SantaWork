@@ -19,12 +19,23 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from . import mesh_config_sync
+else:
+    import mesh_config_sync
+
 log = logging.getLogger("santawork.mesh")
 
 HEARTBEAT_S = 10.0
 NODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 URL_RE = re.compile(r"^https?://[^\s/]+(?::\d+)?$")
 INVITE_TTL_MAX = 7 * 24 * 3600
+
+
+def _digests_differ(remote: Any, local: dict) -> bool:
+    if not isinstance(remote, dict) or not local:
+        return False
+    return any(remote.get(sec) != d for sec, d in local.items())
 
 
 def santawork_home() -> Path:
@@ -129,6 +140,65 @@ class MeshManager:
     def authorized(self, token: str) -> bool:
         return bool(token) and bool(self.secret) and secrets.compare_digest(token, self.secret)
 
+    def nodes(self) -> list[dict]:
+        """Every machine this dashboard can switch to (self first), for the view switcher and config sync fan-out."""
+        with self._lock:
+            s = self._state
+            out: list[dict] = []
+            seen: set[str] = set()
+            self_id = str(s.get("node_id") or "")
+
+            def add(entry: dict) -> None:
+                nid = str(entry.get("node_id") or "")
+                if not nid or nid in seen:
+                    return
+                seen.add(nid)
+                is_self = nid == self_id
+                out.append({
+                    "node_id": nid,
+                    "node_name": str(entry.get("node_name") or nid),
+                    "url": entry.get("url"),
+                    "role": str(entry.get("role") or "standalone"),
+                    "is_self": is_self,
+                    "healthy": True if is_self else entry.get("healthy"),
+                    "latency_ms": 0.0 if is_self else entry.get("latency_ms"),
+                    "last_seen": time.time() if is_self else entry.get("last_seen"),
+                    "view_path": "/" if is_self else f"/mesh-node/{nid}/",
+                })
+
+            add({"node_id": self_id, "node_name": s.get("node_name") or self_id,
+                 "url": s.get("advertise_url"), "role": s.get("role") or "standalone"})
+            if s.get("role") != "standalone":
+                master_id = str(s.get("master_node_id") or "")
+                if s.get("role") == "peer" and master_id and master_id != self_id:
+                    mp = next((p for p in (s.get("peers") or []) if isinstance(p, dict) and p.get("node_id") == master_id), {})
+                    add({
+                        "node_id": master_id,
+                        "node_name": mp.get("node_name") or s.get("master_node_name") or master_id,
+                        "url": s.get("master_url") or mp.get("url"),
+                        "role": "master",
+                        "healthy": s.get("master_healthy") if s.get("master_healthy") is not None else mp.get("healthy"),
+                        "latency_ms": s.get("master_latency_ms") if s.get("master_latency_ms") is not None else mp.get("latency_ms"),
+                        "last_seen": s.get("master_last_seen") or mp.get("last_seen"),
+                    })
+                for p in (s.get("peers") or []):
+                    if isinstance(p, dict):
+                        add({**p, "role": "master" if master_id and p.get("node_id") == master_id else (p.get("role") or "peer")})
+            return out
+
+    def resolve_peer_url(self, node_id: str) -> tuple[str | None, str | None]:
+        """`(url, error)`: `"self"` for this machine, else the advertise URL of a known mesh node."""
+        if not isinstance(node_id, str) or not NODE_RE.match(node_id):
+            return None, "invalid mesh node id"
+        with self._lock:
+            s = self._state
+            if node_id == s.get("node_id"):
+                return "self", None
+            if s.get("role") == "standalone":
+                return None, "this machine is not connected to a mesh network"
+            url = str(next((n.get("url") or "" for n in self.nodes() if n.get("node_id") == node_id), "")).rstrip("/")
+            return (url, None) if url and URL_RE.match(url) else (None, f"unknown mesh node '{node_id}'")
+
     # ------------------------------------------------------------------ views
     def status(self) -> dict:
         with self._lock:
@@ -142,8 +212,9 @@ class MeshManager:
             return {
                 "node_id": s["node_id"], "node_name": s["node_name"], "advertise_url": s["advertise_url"],
                 "enabled": s["enabled"], "role": s["role"], "mesh_id": s["mesh_id"],
-                "master_node_id": s["master_node_id"], "master_url": s["master_url"],
-                "master_epoch": s["master_epoch"], "peers": peers, "state_path": str(self.path),
+                "master_node_id": s["master_node_id"], "master_node_name": s.get("master_node_name"),
+                "master_url": s["master_url"],
+                "master_epoch": s["master_epoch"], "peers": peers, "nodes": self.nodes(), "state_path": str(self.path),
                 "master_healthy": s.get("master_healthy"), "master_latency_ms": s.get("master_latency_ms"),
                 "master_last_seen": s.get("master_last_seen"),
                 "is_master": s["role"] == "master",
@@ -165,9 +236,18 @@ class MeshManager:
     def ping(self) -> dict:
         with self._lock:
             s = self._state
-            return {"ok": True, "node_id": s["node_id"], "role": s["role"], "mesh_id": s["mesh_id"],
-                    "master_node_id": s["master_node_id"], "master_url": s["master_url"],
-                    "master_epoch": s["master_epoch"]}
+            resp = {"ok": True, "node_id": s["node_id"], "node_name": s["node_name"], "role": s["role"],
+                    "mesh_id": s["mesh_id"], "master_node_id": s["master_node_id"],
+                    "master_node_name": s["node_name"] if s["role"] == "master" else s.get("master_node_name"),
+                    "master_url": s["master_url"], "master_epoch": s["master_epoch"],
+                    "config_digests": mesh_config_sync.local_digests(home=self.home, node_id=s["node_id"])}
+            if s["role"] == "master":
+                keys = ("node_id", "node_name", "url", "role", "joined_at", "healthy", "latency_ms", "last_seen")
+                resp["peers"] = [{"node_id": s["node_id"], "node_name": s["node_name"], "url": s["advertise_url"],
+                                  "role": "master", "healthy": True, "latency_ms": 0.0, "last_seen": time.time()},
+                                 *[{k: p.get(k) for k in keys} for p in s["peers"]
+                                   if isinstance(p, dict) and p.get("node_id") != s["node_id"]]]
+            return resp
 
     # ------------------------------------------------------------------ central services hook
     def _apply_central(self) -> None:
@@ -277,12 +357,14 @@ class MeshManager:
             s = self._state
             s.update(node_id=nid, node_name=node_name.strip()[:63], advertise_url=url, role="peer",
                      mesh_id=res["mesh_id"], mesh_secret=res["mesh_secret"], master_node_id=res["master_node_id"],
-                     master_url=res["master_url"], master_epoch=int(res.get("master_epoch") or 0), invites=[],
+                     master_url=res["master_url"], master_node_name=res.get("master_node_name"),
+                     master_epoch=int(res.get("master_epoch") or 0), invites=[],
                      peers=res.get("peers") or [])
             self._save()
             self._provision_peer_bus(res.get("agent_bus") or {})
             self._apply_central()
             self._reload_bus()
+            mesh_config_sync.trigger_sync_async(home=self.home, manager=self)
             return self.status()
 
     def accept_join(self, body: dict) -> dict:
@@ -311,7 +393,8 @@ class MeshManager:
                 inv["used_by"] = nid
             self._save()
             return {"mesh_id": s["mesh_id"], "mesh_secret": s["mesh_secret"], "master_node_id": s["master_node_id"],
-                    "master_url": s["master_url"], "master_epoch": s["master_epoch"], "peers": s["peers"],
+                    "master_node_name": s["node_name"], "master_url": s["master_url"],
+                    "master_epoch": s["master_epoch"], "peers": [p for p in s["peers"] if p.get("node_id") != nid],
                     "agent_bus": self._bus_credentials()}
 
     def _bus_credentials(self) -> dict:
@@ -344,7 +427,8 @@ class MeshManager:
 
     def _takeover(self) -> dict:
         s = self._state
-        peers = [p for p in s["peers"] if p.get("node_id") != s["node_id"]]
+        peers = [{**p, "role": "peer"} for p in s["peers"]
+                 if p.get("node_id") not in (s["node_id"], s["master_node_id"])]  # old master is re-added below
         old = {"node_id": s["master_node_id"], "node_name": s["master_node_id"], "url": s["master_url"], "role": "peer",
                "joined_at": time.time(), "healthy": None, "latency_ms": None, "last_seen": None}
         if old["node_id"] and old["url"]:
@@ -491,17 +575,54 @@ class MeshManager:
     def heartbeat_once(self) -> dict:
         with self._lock:
             s = self._state
-            if s["role"] != "peer" or not s["master_url"]:
+            role = s["role"]
+            if role == "master":
+                peers = [(p["node_id"], p["url"]) for p in s["peers"] if p.get("node_id") and p.get("url")]
+            elif role == "peer" and s["master_url"]:
+                peers = []
+            else:
                 return {"ok": False, "reason": "not_a_peer"}
             url, token, nid = s["master_url"], self.secret, s["node_id"]
+        if role == "master":
+            # Master side: probe every peer and compare config digests (pull safety net for missed pushes).
+            need_sync = False
+            for pid, purl in peers:
+                t0 = time.monotonic()
+                st, res = _request(purl + "/api/mesh/ping", "GET", token=token, timeout=3.0)
+                lat = round((time.monotonic() - t0) * 1000, 1)
+                self.touch_peer(pid, st == 200 and res.get("node_id") == pid, lat if st == 200 else None)
+                if st == 200 and res.get("node_id") == pid and _digests_differ(
+                        res.get("config_digests"), mesh_config_sync.local_digests(home=self.home)):
+                    need_sync = True
+            if need_sync:
+                mesh_config_sync.sync_with_mesh_now(home=self.home, manager=self)
+            return {"ok": True, "probed": len(peers)}
         t0 = time.monotonic()
         st, res = _request(url + "/api/mesh/ping?node_id=" + nid, "GET", token=token, timeout=3.0)
         latency = round((time.monotonic() - t0) * 1000, 1)
         with self._lock:
-            if st == 200 and res.get("node_id") == self._state["master_node_id"]:
-                self._state["master_healthy"], self._state["master_latency_ms"], self._state["master_last_seen"] = True, latency, time.time()
+            s = self._state
+            if st == 200 and res.get("node_id") == s["master_node_id"]:
+                now = time.time()
+                s["master_healthy"], s["master_latency_ms"], s["master_last_seen"] = True, latency, now
+                mname = res.get("master_node_name") or res.get("node_name")
+                if isinstance(mname, str) and mname.strip():
+                    s["master_node_name"] = mname.strip()[:63]
+                # Adopt the master's peer list so this node can switch views to machines it never talked to.
+                synced = [{"node_id": pid, "node_name": str(p.get("node_name") or pid)[:63], "url": purl.rstrip("/"),
+                           "role": "master" if pid == s["master_node_id"] else "peer", "joined_at": p.get("joined_at"),
+                           "healthy": True if pid == s["master_node_id"] else p.get("healthy"),
+                           "latency_ms": latency if pid == s["master_node_id"] else p.get("latency_ms"),
+                           "last_seen": now if pid == s["master_node_id"] else p.get("last_seen")}
+                          for p in (res.get("peers") if isinstance(res.get("peers"), list) else [])
+                          if isinstance(p, dict) and isinstance(pid := p.get("node_id"), str) and NODE_RE.match(pid)
+                          and pid != s["node_id"] and isinstance(purl := p.get("url"), str) and URL_RE.match(purl.rstrip("/"))]
+                if synced:
+                    s["peers"] = synced
             else:
-                self._state["master_healthy"], self._state["master_latency_ms"] = False, None
+                s["master_healthy"], s["master_latency_ms"] = False, None
+        if st == 200 and _digests_differ(res.get("config_digests"), mesh_config_sync.local_digests(home=self.home)):
+            mesh_config_sync.sync_with_mesh_now(home=self.home, manager=self)
         return {"ok": st == 200, "latency_ms": latency}
 
     def touch_peer(self, node_id: str, healthy: bool, latency_ms: float | None) -> None:

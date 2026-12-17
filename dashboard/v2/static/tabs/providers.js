@@ -59,17 +59,6 @@
     let current = null;
     let items = [], proxies = null, models = [];
     let ignored = new Set(), proxyIds = new Set();
-    // ponytail: dry-run previews need the 2c93c97 gateway; an older gateway applies the write instead,
-    // so probe once with a no-op (re-asserting the saved ignore list) and otherwise confirm before any write.
-    let dryRunOk = null;
-    async function supportsDryRun() {
-      if (!current) return false;
-      if (dryRunOk === null) {
-        const res = await V2.api.post(API + "/set-ignored", { id: current.id, ignored_models: current.ignored_models || [], dry_run: true }).catch(() => null);
-        dryRunOk = Boolean(res && res.dry_run === true && Array.isArray(res.removed_from_pools));
-      }
-      return dryRunOk;
-    }
     const invalidate = () => window.V2?.invalidateModelCatalog?.();
     const save = el("button", { type: "submit", class: "btn primary", text: "Save provider" });
     const test = button("Test connection", "btn", () => probe("test"));
@@ -280,7 +269,7 @@
           let targetModels = localNew;
           let removedPreview = [];
           if (wantsIgnore) {
-            const preview = (await supportsDryRun()) ? await V2.api.post(API + "/set-ignored", { id: current.id, ...change, dry_run: true }) : {};
+            const preview = await V2.api.post(API + "/set-ignored", { id: current.id, ...change, dry_run: true });
             if (!alive()) return;
             targetModels = Array.isArray(preview.newly_ignored) ? preview.newly_ignored : localNew;
             removedPreview = Array.isArray(preview.removed_from_pools) ? preview.removed_from_pools : [];
@@ -411,7 +400,7 @@
         if (body.ignored_models.length) {
           const prevSet = new Set(current?.ignored_models || []);
           const newly = body.ignored_models.filter((m) => !prevSet.has(m));
-          const preview = (await supportsDryRun()) ? await V2.api.post(API + "/save", { ...body, dry_run: true }) : {};
+          const preview = await V2.api.post(API + "/save", { ...body, dry_run: true });
           if (!alive()) return;
           const removedPreview = Array.isArray(preview.removed_from_pools) ? preview.removed_from_pools : [];
           if ((current && newly.length) || removedPreview.length) {
