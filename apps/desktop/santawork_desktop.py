@@ -21,8 +21,10 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PORT = 19898
@@ -33,6 +35,11 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 LOG_MAX_BYTES = 1_000_000
 BACKOFF_MAX = 30.0
 STARTUP_TIMEOUT = 30.0
+ZOOM_LEVELS = (0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
+TEXT_SCALE_LEVELS = (0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
+SECTIONS = (("Overview", "overview"), ("Swarm", "swarm"), ("Chat", "chat"), ("Agents", "agents"),
+            ("Model Pools", "pool"), ("Proxy Pool", "proxies"), ("Memory", "memory"), ("Skills", "skills"),
+            ("Code Index", "codeindex"), ("Network & Master", "mesh"), ("Settings", "settings"))
 
 # Loopback only: never route the health probe through an HTTP(S)_PROXY.
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -48,6 +55,55 @@ def valid_port(value) -> int | None:
     except (TypeError, ValueError):
         return None
     return port if 1 <= port <= 65535 else None
+
+
+def normalized_level(value, levels) -> float:
+    """Nearest stop in `levels`; anything non-numeric or out of range resets to 1.0 (same as Steps.normalized in apps/macos)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not levels[0] <= value <= levels[-1]:
+        return 1.0
+    return min(levels, key=lambda level: abs(level - value))
+
+
+def step_level(value, levels, delta: int) -> float:
+    index = levels.index(normalized_level(value, levels)) + delta
+    return levels[max(0, min(len(levels) - 1, index))]
+
+
+def view_script(zoom: float, text_scale: float) -> str:
+    """Applies CSS zoom + root text scale and installs (once per page) the Ctrl/Cmd [+Alt] +/-/0 shortcuts.
+    Shortcuts call back into window.pywebview.api when present so desktop.json stays the source of truth."""
+    # ponytail: text scale = root font-size % + --sw-text-scale; px-sized text ignores it (no native textZoom in WebView2/WebKitGTK).
+    return ("(function(z,t,Z,T){var w=window,d=document.documentElement;w.__swView={z:z,t:t};"
+            "function apply(){var v=w.__swView;d.style.zoom=v.z===1?'':String(v.z);"
+            "d.style.fontSize=v.t===1?'':(v.t*100)+'%';d.style.setProperty('--sw-text-scale',String(v.t));}"
+            "apply();if(w.__swKeys)return;w.__swKeys=true;"
+            "function step(l,v,s){var i=0;for(var j=0;j<l.length;j++)if(Math.abs(l[j]-v)<Math.abs(l[i]-v))i=j;"
+            "return l[Math.max(0,Math.min(l.length-1,i+s))];}"
+            "w.addEventListener('keydown',function(e){if(!(e.ctrlKey||e.metaKey))return;var c=e.code;"
+            "var s=(c==='Equal'||c==='NumpadAdd')?1:(c==='Minus'||c==='NumpadSubtract')?-1:(c==='Digit0'||c==='Numpad0')?0:null;"
+            "if(s===null)return;e.preventDefault();"
+            "var n=(e.altKey?['reset_text_size','text_larger','text_smaller']:['reset_zoom','zoom_in','zoom_out'])[s<0?2:s];"
+            "var api=w.pywebview&&w.pywebview.api;if(api&&api[n]){api[n]();return;}"
+            "var v=w.__swView;if(e.altKey)v.t=s?step(T,v.t,s):1;else v.z=s?step(Z,v.z,s):1;apply();},true);"
+            f"}})({zoom},{text_scale},{list(ZOOM_LEVELS)},{list(TEXT_SCALE_LEVELS)});")
+
+
+def target_dashboard_url(base_url: str, viewed_node_id: str | None, self_node_id: str | None = None, route_hash: str = "") -> str:
+    """Loopback URL for the local dashboard (`/`) or a proxied mesh peer (`/mesh-node/<id>/`), keeping the `#/...` route."""
+    parts = urllib.parse.urlsplit(base_url)
+    node = (viewed_node_id or "").strip()
+    path = f"/mesh-node/{urllib.parse.quote(node, safe='._-')}/" if node and node != self_node_id else "/"
+    return urllib.parse.urlunsplit((parts.scheme or "http", parts.netloc or f"127.0.0.1:{DEFAULT_PORT}", path, "",
+                                    route_hash.strip().lstrip("#")))
+
+
+def viewed_node_from_url(url: str, self_node_id: str | None = None) -> str | None:
+    """Remote node id when the URL path is `/mesh-node/<id>[/...]`, None for the local machine."""
+    parts = [p for p in urllib.parse.urlsplit(url or "").path.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "mesh-node":
+        node = urllib.parse.unquote(parts[1])
+        return None if node == self_node_id else node
+    return None
 
 
 LEAKY_ENV = ("SANTACLAUDE_ROOT", "SANTA_STUDIO_HOST", "NINEROUTER_URL", "NINEROUTER_KEY")
@@ -111,6 +167,8 @@ class DesktopConfig:
             "remote_url": text("remote_url"),
             "auto_start_server": raw.get("auto_start_server") if isinstance(raw.get("auto_start_server"), bool) else True,
             "repo_root": text("repo_root"),
+            "page_zoom": normalized_level(raw.get("page_zoom", 1.0), ZOOM_LEVELS),
+            "text_scale": normalized_level(raw.get("text_scale", 1.0), TEXT_SCALE_LEVELS),
         }
 
     def _load(self) -> dict | None:
@@ -169,14 +227,71 @@ def is_healthy(port: int, timeout: float = 1.5) -> bool:
     return fetch_json(port, "/api/status", timeout)[0] == 200
 
 
-def mesh_role(port: int) -> str:
-    status, data = fetch_json(port, "/api/mesh/status", 2.0)
-    role = str((data or {}).get("role") or (data or {}).get("mode") or "").lower() if status == 200 and isinstance(data, dict) else ""
+def role_kind(role) -> str:
+    role = str(role or "").lower()
     if "master" in role or "primary" in role:
         return "Master"
     if "peer" in role or "replica" in role:
         return "Peer"
     return "Standalone"
+
+
+@dataclass
+class MeshNode:
+    node_id: str
+    node_name: str
+    role: str  # Master | Peer | Standalone
+    is_self: bool = False
+    healthy: bool | None = None
+    latency_ms: float | None = None
+
+
+@dataclass
+class MeshTopology:
+    node_id: str = ""
+    node_name: str = ""
+    role: str = "Standalone"
+    nodes: list = field(default_factory=list)
+
+
+def parse_mesh(data) -> MeshTopology:
+    """/api/mesh/nodes payload, or /api/mesh/status (self + `peers`) when the nodes list is absent."""
+    if not isinstance(data, dict):
+        return MeshTopology()
+    text = lambda d, k: str(d.get(k) or "").strip()  # noqa: E731
+    self_id = text(data, "node_id")
+    topo = MeshTopology(self_id, text(data, "node_name") or self_id, role_kind(data.get("role") or data.get("mode")))
+    raw = data.get("nodes") if isinstance(data.get("nodes"), list) and data.get("nodes") else None
+    if raw is None and self_id:
+        raw = [{"node_id": self_id, "node_name": topo.node_name, "role": data.get("role") or data.get("mode"), "is_self": True, "healthy": True}]
+        master = text(data, "master_node_id")
+        for peer in data.get("peers") or []:
+            if isinstance(peer, dict) and master and peer.get("node_id") == master:
+                peer = {"role": "master", "healthy": data.get("master_healthy"), "latency_ms": data.get("master_latency_ms"), **peer}
+            raw.append(peer)
+    seen = set()
+    for entry in raw or []:
+        nid = text(entry, "node_id") if isinstance(entry, dict) else ""
+        if not nid or nid in seen:
+            continue
+        seen.add(nid)
+        is_self = entry["is_self"] if isinstance(entry.get("is_self"), bool) else nid == self_id
+        latency = entry.get("latency_ms")
+        topo.nodes.append(MeshNode(nid, text(entry, "node_name") or nid, role_kind(entry.get("role")), is_self,
+                                   True if is_self else entry.get("healthy") if isinstance(entry.get("healthy"), bool) else None,
+                                   float(latency) if isinstance(latency, (int, float)) and not isinstance(latency, bool) else None))
+    return topo
+
+
+def mesh_topology(port: int) -> MeshTopology:
+    status, data = fetch_json(port, "/api/mesh/nodes", 2.0)
+    if status != 200 or not isinstance(data, dict):
+        status, data = fetch_json(port, "/api/mesh/status", 2.0)
+    return parse_mesh(data if status == 200 else None)
+
+
+def mesh_role(port: int) -> str:
+    return mesh_topology(port).role
 
 
 class BackgroundServerSupervisor:
@@ -379,16 +494,90 @@ class DesktopShellController:
         self.tray_available = True  # without a tray, closing the window has to quit (nothing could reopen it)
         self.browser_fallback = False
         self.mesh = "Standalone"
+        self.topology = MeshTopology()
+        self.viewed_node: str | None = None  # None = this machine
+        self.current_url = self.base_url
 
     @property
     def port(self) -> int:
         return self.supervisor.port
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/"
 
     def status_text(self) -> str:
         return f"SantaWork: {self.supervisor.state.title()} (:{self.port})"
 
     def mesh_text(self) -> str:
         return f"Network: {self.mesh}"
+
+    def active_machine_text(self) -> str:
+        if self.viewed_node is None:
+            return f"Viewing: This Machine{f' ({self.topology.node_name})' if self.topology.node_name else ''}"
+        node = next((n for n in self.topology.nodes if n.node_id == self.viewed_node), None)
+        return f"Viewing: {node.node_name if node else self.viewed_node}"
+
+    # -- mesh machine switcher / section jump
+
+    def _load(self, url: str) -> str:
+        self.current_url = url
+        self.viewed_node = viewed_node_from_url(url, self.topology.node_id or None)
+        if self.window is not None:
+            self.window.load_url(url)
+        elif self.browser_fallback:
+            webbrowser.open(url)
+        self._refresh_menu()
+        return url
+
+    def _current_hash(self) -> str:
+        url = self.current_url
+        if self.window is not None:
+            try:
+                url = self.window.get_current_url() or url
+            except Exception:
+                pass
+        fragment = urllib.parse.urlsplit(url).fragment
+        return f"#{fragment}" if fragment else ""
+
+    def switch_machine(self, node_id: str | None = None) -> str:
+        return self._load(target_dashboard_url(self.base_url, node_id, self.topology.node_id or None, self._current_hash()))
+
+    def jump_to(self, tab: str) -> str:
+        return self._load(target_dashboard_url(self.base_url, self.viewed_node, self.topology.node_id or None, f"#/{tab}"))
+
+    # -- page zoom / text scale (persisted in desktop.json)
+
+    page_zoom = property(lambda self: self.config.stored.get("page_zoom", 1.0))
+    text_scale = property(lambda self: self.config.stored.get("text_scale", 1.0))
+
+    def _set_view(self, key: str, value: float) -> float:
+        self.config.save({**self.config.stored, key: value})
+        self.apply_view()
+        self._refresh_menu()
+        return value
+
+    def zoom_in(self, *_args): return self._set_view("page_zoom", step_level(self.page_zoom, ZOOM_LEVELS, 1))
+    def zoom_out(self, *_args): return self._set_view("page_zoom", step_level(self.page_zoom, ZOOM_LEVELS, -1))
+    def reset_zoom(self, *_args): return self._set_view("page_zoom", 1.0)
+    def text_larger(self, *_args): return self._set_view("text_scale", step_level(self.text_scale, TEXT_SCALE_LEVELS, 1))
+    def text_smaller(self, *_args): return self._set_view("text_scale", step_level(self.text_scale, TEXT_SCALE_LEVELS, -1))
+    def reset_text_size(self, *_args): return self._set_view("text_scale", 1.0)
+
+    def apply_view(self, *_args) -> None:
+        if self.window is not None:
+            try:
+                self.window.evaluate_js(view_script(self.page_zoom, self.text_scale))
+            except Exception:  # page still loading; `loaded` re-applies
+                pass
+
+    def _on_loaded(self, *_args) -> None:
+        try:
+            self.current_url = self.window.get_current_url() or self.current_url
+            self.viewed_node = viewed_node_from_url(self.current_url, self.topology.node_id or None)
+        except Exception:
+            pass
+        self.apply_view()
 
     # -- window contract
 
@@ -414,7 +603,7 @@ class DesktopShellController:
             webbrowser.open(self.config.dashboard_url)
 
     def open_in_browser(self, *_args) -> None:
-        webbrowser.open(self.config.dashboard_url)
+        webbrowser.open(self.current_url)
 
     def copy_connect_url(self, *_args) -> bool:
         return copy_to_clipboard(f"http://127.0.0.1:{self.port}")
@@ -436,20 +625,66 @@ class DesktopShellController:
         if self.window is not None:
             self.window.destroy()
 
+    def machine_items(self):
+        items = []
+        for node in self.topology.nodes:
+            tag = "[LOCAL]" if node.is_self else "[MASTER]" if node.role == "Master" else "[PEER]"
+            extra = "" if node.is_self else " (offline)" if node.healthy is False else \
+                f" ({node.latency_ms:.0f} ms)" if node.latency_ms is not None else ""
+            active = node.node_id == self.viewed_node or (node.is_self and self.viewed_node is None)
+            target = None if node.is_self else node.node_id
+            items.append((f"{tag} {node.node_name}{extra}", lambda t=target: self.switch_machine(t), active))
+        if not items:
+            items.append(("No mesh nodes discovered", None))
+        if self.viewed_node is not None:
+            items += [("-", None), ("Return to This Machine", lambda: self.switch_machine(None))]
+        return items
+
     def menu_items(self):
-        """(label or label-callable, action or None) in tray order."""
+        """(label, action | None | [submenu], checked?) in tray order; "-" is a separator. Rebuilt on every update_menu()."""
         return [
-            (lambda *_: self.status_text(), None),
-            (lambda *_: self.mesh_text(), None),
+            (self.status_text(), None),
+            (self.active_machine_text(), None),
+            (self.mesh_text(), None),
+            ("-", None),
             ("Open Mission Control", self.open_dashboard),
+            ("Machines in Network", self.machine_items()),
+            ("Jump to Section", [(label, lambda t=tab: self.jump_to(t)) for label, tab in SECTIONS]),
+            (f"View & Text Size (Zoom {self.page_zoom:.0%}, Text {self.text_scale:.0%})", [
+                ("Zoom In", self.zoom_in), ("Zoom Out", self.zoom_out), ("Actual Size (100%)", self.reset_zoom), ("-", None),
+                ("Text Larger", self.text_larger), ("Text Smaller", self.text_smaller),
+                ("Actual Text Size (100%)", self.reset_text_size)]),
+            ("-", None),
             ("Open WebView in Browser", self.open_in_browser),
             ("Copy Mod Connect URL", self.copy_connect_url),
             ("Copy Remote / Funnel URL", self.copy_remote_url),
             ("Restart Background Server", self.restart_server),
+            ("-", None),
             ("Quit SantaWork", self.quit_app),
         ]
 
     # -- native GUI binding
+
+    @staticmethod
+    def _pystray_items(pystray, entries):
+        # pystray dispatches by co_argcount, so every callback is wrapped as a zero-arg closure.
+        def call(action):
+            return lambda: action()
+
+        def fixed(value):
+            return lambda _item: value
+
+        items = []
+        for label, action, *checked in entries:
+            if label == "-":
+                items.append(pystray.Menu.SEPARATOR)
+            elif isinstance(action, list):
+                items.append(pystray.MenuItem(label, pystray.Menu(*DesktopShellController._pystray_items(pystray, action))))
+            else:
+                items.append(pystray.MenuItem(label, call(action) if action else None, enabled=action is not None,
+                                              checked=fixed(True) if checked and checked[0] else None,
+                                              default=label == "Open Mission Control"))
+        return items
 
     def _make_tray(self):
         try:
@@ -457,23 +692,20 @@ class DesktopShellController:
             image = tray_image()
         except Exception:  # pystray/Pillow missing or no tray backend (headless Linux)
             return None
-        items = []
-        for label, action in self.menu_items():
-            if label == "Open Mission Control":
-                items.append(pystray.Menu.SEPARATOR)
-            if label == "Quit SantaWork":
-                items.append(pystray.Menu.SEPARATOR)
-            items.append(pystray.MenuItem(label, action, enabled=action is not None, default=label == "Open Mission Control"))
-        return pystray.Icon("SantaWork", image, "SantaWork", pystray.Menu(*items))
+        return pystray.Icon("SantaWork", image, "SantaWork", pystray.Menu(lambda: self._pystray_items(pystray, self.menu_items())))
+
+    def _refresh_menu(self) -> None:
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
 
     def _poll_mesh(self) -> None:
         while not self.is_quitting:
-            self.mesh = mesh_role(self.port)
-            if self.icon is not None:
-                try:
-                    self.icon.update_menu()
-                except Exception:
-                    pass
+            self.topology = mesh_topology(self.port)
+            self.mesh = self.topology.role
+            self._refresh_menu()
             time.sleep(15)
 
     def run(self, headless_tray: bool = False) -> int:
@@ -495,8 +727,10 @@ class DesktopShellController:
         threading.Thread(target=self._poll_mesh, daemon=True).start()
         try:
             if webview is not None:
-                self.window = webview.create_window("SantaWork", self.config.dashboard_url, width=1280, height=840, min_size=(900, 600))
+                self.window = webview.create_window("SantaWork", self.current_url, width=1280, height=840, min_size=(900, 600),
+                                                    js_api=ViewApi(self))
                 self.window.events.closing += self.on_window_close_requested
+                self.window.events.loaded += self._on_loaded
                 self.window_visible = True
                 if self.icon is not None:
                     self.icon.run_detached()
@@ -518,14 +752,35 @@ class DesktopShellController:
         return 0
 
 
+class ViewApi:
+    """Only the zoom/text-size actions are exposed to page JS (window.pywebview.api), never quit/restart."""
+
+    def __init__(self, shell: DesktopShellController):
+        self._shell = shell
+
+    def zoom_in(self): self._shell.zoom_in()
+    def zoom_out(self): self._shell.zoom_out()
+    def reset_zoom(self): self._shell.reset_zoom()
+    def text_larger(self): self._shell.text_larger()
+    def text_smaller(self): self._shell.text_smaller()
+    def reset_text_size(self): self._shell.reset_text_size()
+
+
 # ---------------------------------------------------------------- headless self-test
 
 FAKE_SERVER = r'''
 import http.server, json, os
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = self.path.split("?")[0] in ("/", "/api/status", "/api/mesh/status")
-        body = json.dumps({"ok": ok, "role": "peer"}).encode()
+        path = self.path.split("?")[0]
+        ok = path in ("/", "/api/status", "/api/mesh/status", "/api/mesh/nodes")
+        data = {"ok": ok, "role": "peer"}
+        if path == "/api/mesh/nodes":
+            data.update(node_id="self-1", node_name="Local Box", nodes=[
+                {"node_id": "self-1", "node_name": "Local Box", "role": "peer", "is_self": True, "healthy": True},
+                {"node_id": "peer-2", "node_name": "Studio", "role": "master", "is_self": False, "healthy": True, "latency_ms": 12.4},
+                {"node_id": "peer-3", "node_name": "Laptop", "role": "peer", "is_self": False, "healthy": False}])
+        body = json.dumps(data).encode()
         self.send_response(200 if ok else 404)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -604,6 +859,43 @@ def self_test(config_path: str | None = None) -> int:
         check("state-running", wait_for(lambda: sup.state == "running", 5), sup.state)
         check("status-menu", shell.status_text() == f"SantaWork: Running (:{port})", shell.status_text())
         check("mesh-role", mesh_role(port) == "Peer")
+        topo = mesh_topology(port)
+        check("mesh-nodes-parse", topo.node_id == "self-1" and [(n.node_id, n.role, n.is_self, n.healthy, n.latency_ms) for n in topo.nodes]
+              == [("self-1", "Peer", True, True, None), ("peer-2", "Master", False, True, 12.4), ("peer-3", "Peer", False, False, None)], topo)
+        status_topo = parse_mesh({"node_id": "a", "role": "peer", "master_node_id": "m", "master_latency_ms": 5,
+                                  "peers": [{"node_id": "m", "node_name": "Main"}]})
+        check("mesh-status-fallback", [(n.node_id, n.role, n.is_self, n.latency_ms) for n in status_topo.nodes]
+              == [("a", "Peer", True, None), ("m", "Master", False, 5.0)], status_topo)
+        base = f"http://127.0.0.1:{port}/"
+        check("target-url-remote", target_dashboard_url(base, "peer-2", "self-1", "#/swarm") == f"{base}mesh-node/peer-2/#/swarm")
+        check("target-url-self", target_dashboard_url(base, "self-1", "self-1", "#/chat") == f"{base}#/chat"
+              and target_dashboard_url(base, None) == base)
+        check("viewed-node-from-url", viewed_node_from_url(f"{base}mesh-node/peer-2/#/swarm") == "peer-2"
+              and viewed_node_from_url(f"{base}mesh-node/self-1/", "self-1") is None and viewed_node_from_url(f"{base}#/swarm") is None)
+        shell.topology, shell.current_url = topo, f"{base}#/swarm"
+        check("switch-machine-remote", shell.switch_machine("peer-2") == f"{base}mesh-node/peer-2/#/swarm" and shell.viewed_node == "peer-2",
+              shell.current_url)
+        check("jump-to-section", shell.jump_to("memory") == f"{base}mesh-node/peer-2/#/memory", shell.current_url)
+        labels = [entry[0] for entry in shell.machine_items()]
+        check("tray-machines", labels[:3] == ["[LOCAL] Local Box", "[MASTER] Studio (12 ms)", "[PEER] Laptop (offline)"]
+              and labels[-1] == "Return to This Machine" and shell.machine_items()[1][2] is True, labels)
+        check("switch-machine-return", shell.switch_machine(None) == f"{base}#/memory" and shell.viewed_node is None, shell.current_url)
+        top = [entry[0] for entry in shell.menu_items()]
+        check("tray-submenus", {"Machines in Network", "Jump to Section", "Quit SantaWork"} <= set(top)
+              and any(label.startswith("View & Text Size") for label in top), top)
+
+        stored = lambda: json.loads(cfg.path.read_text(encoding="utf-8"))  # noqa: E731
+        check("zoom-in-persist", shell.zoom_in() == 1.1 and stored()["page_zoom"] == 1.1, stored())
+        shell.zoom_out(), shell.zoom_out()
+        check("zoom-out-persist", stored()["page_zoom"] == 0.9 and DesktopConfig(cfg.path, env={}).stored["page_zoom"] == 0.9, stored())
+        check("text-larger-persist", shell.text_larger() == 1.1 and stored()["text_scale"] == 1.1, stored())
+        shell.text_smaller(), shell.text_smaller()
+        check("text-smaller-persist", stored()["text_scale"] == 0.9, stored())
+        shell.reset_zoom(), shell.reset_text_size()
+        check("view-reset", stored()["page_zoom"] == 1.0 and stored()["text_scale"] == 1.0, stored())
+        check("zoom-clamp", step_level(2.0, ZOOM_LEVELS, 1) == 2.0 and step_level(0.75, TEXT_SCALE_LEVELS, -1) == 0.75
+              and normalized_level("x", ZOOM_LEVELS) == 1.0 and normalized_level(0.68, ZOOM_LEVELS) == 0.67)
+        check("view-script", "d.style.zoom" in view_script(1.25, 1.1) and "(1.25,1.1," in view_script(1.25, 1.1))
         other = BackgroundServerSupervisor([sys.executable, str(server)], port, log_dir=scratch / "logs2")
         other.start()
         check("attach-existing", other.attached and other.process is None)
