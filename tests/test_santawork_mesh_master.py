@@ -2,6 +2,7 @@
 B receives central services from A, master role moves to B, then A leaves."""
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 import sys
@@ -18,6 +19,7 @@ for p in (REPO_ROOT, REPO_ROOT / "dashboard", REPO_ROOT / "tests"):
         sys.path.insert(0, str(p))
 
 import agent_bus  # noqa: E402
+import agent_bus_store  # noqa: E402
 import mesh_manager  # noqa: E402
 import svc_mesh  # noqa: E402
 from dashboard.central.cpu_embedder import CpuEmbedder  # noqa: E402
@@ -128,7 +130,21 @@ def test_mesh_master_switch_end_to_end(nodes):
     assert json.loads((agent_bus.bus_dir(b.home) / "client.json").read_text())["po_url"] == f"{host}:{int(port) + 1}/api/agents/po"
     for name in ("po.json", "po-keys.json", "client.json"):
         assert _mode(agent_bus.bus_dir(a.home) / name) == 0o600
-    assert set(json.loads((agent_bus.bus_dir(a.home) / "po-keys.json").read_text())) == {"keys", "mail_keys"}
+    keys = json.loads((agent_bus.bus_dir(a.home) / "po-keys.json").read_text())
+    assert set(keys) == {"hosts", "mail_keys"}
+    a_client = json.loads((agent_bus.bus_dir(a.home) / "client.json").read_text())
+    b_client = json.loads((agent_bus.bus_dir(b.home) / "client.json").read_text())
+    assert keys["hosts"]["node-a"] == hashlib.sha256(a_client["key"].encode()).hexdigest()
+    assert keys["hosts"]["node-b"] == hashlib.sha256(b_client["key"].encode()).hexdigest()
+    assert a_client["key"] != b_client["key"]                       # unique bearer per peer
+    assert keys["mail_keys"]["node-b"] == b_client["mail_key"] and len(b_client["mail_key"]) == 64
+    # the real PostOffice must accept the provisioned po-keys.json (no 401 / schema ValueError)
+    po = agent_bus_store.PostOffice(db_path=agent_bus.bus_dir(a.home) / "po.db",
+                                    keys_path=agent_bus.bus_dir(a.home) / "po-keys.json")
+    assert po.authenticate("Bearer " + a_client["key"]) == "node-a"
+    assert po.authenticate("Bearer " + b_client["key"]) == "node-b"
+    assert po.authenticate("Bearer wrong") is None
+    assert po.dispatch("GET", "status", "node-a")[0] == 200
     st, res = b.central.handle_http("worker-memory", "POST", "v1/santa/recall", {}, {"query": "Master fact from NodeA", "limit": 5})
     assert st == 200 and "Master fact from NodeA" in json.dumps(res)
     assert b.central.handle_http("skill-resolver", "GET", "health", {}, None)[0] == 200
@@ -182,3 +198,60 @@ def test_join_validates_input(tmp_path):
         m.join_mesh("http://127.0.0.1:1", "tok", "bad id!", "B", "http://127.0.0.1:1")
     assert e.value.status == 400
     assert m.status()["role"] == "standalone" and not (tmp_path / "mesh.json").exists()
+
+
+def test_preferred_ip_prefers_tailscale_then_falls_back(monkeypatch):
+    monkeypatch.setattr(mesh_manager.subprocess, "check_output", lambda *a, **k: "100.101.102.103\n")
+    assert mesh_manager._preferred_ip() == "100.101.102.103"
+    monkeypatch.setattr(mesh_manager, "_lan_ip", lambda: "192.168.1.7")
+    monkeypatch.setattr(mesh_manager.subprocess, "check_output", lambda *a, **k: "192.168.1.7\n")
+    assert mesh_manager._preferred_ip() == "192.168.1.7"          # non-CGNAT -> _lan_ip() fallback
+
+    def _no_tailscale(*a, **k):
+        raise OSError("no tailscale")
+
+    monkeypatch.setattr(mesh_manager.subprocess, "check_output", _no_tailscale)
+    assert mesh_manager._preferred_ip() == "192.168.1.7"          # tailscale absent -> _lan_ip() fallback
+
+def test_node_id_and_bus_credentials_survive_reprovision(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_bus, "reload_or_restart", lambda home=None: None)
+    home = tmp_path / "home"
+    m = mesh_manager.MeshManager(home)
+    assert m.init_master("node-x", "X", "http://10.0.0.5:12345")["node_id"] == "node-x"
+    bus = agent_bus.bus_dir(home)
+    client = json.loads((bus / "client.json").read_text())
+    keys = json.loads((bus / "po-keys.json").read_text())
+    assert json.loads((bus / "po.json").read_text())["listen"] == ["10.0.0.5:12346"]  # base_port + 1 default
+    assert keys["hosts"]["node-x"] == hashlib.sha256(client["key"].encode()).hexdigest()
+    assert keys["mail_keys"]["node-x"] == client["mail_key"]
+    (bus / "client.json").write_text(json.dumps({**client, "accept_requests": False, "spawn_effort": "high",
+                                                 "projects_root": "/p"}))
+    (bus / "po.json").write_text(json.dumps({"listen": ["10.0.0.5:12399"], "db": str(tmp_path / "custom.db")}))
+    m.init_master()                      # re-provision: creds, po.json db/listen port, optional client keys kept
+    client2 = json.loads((bus / "client.json").read_text())
+    assert (client2["key"], client2["mail_key"]) == (client["key"], client["mail_key"])
+    assert {k: client2[k] for k in ("accept_requests", "spawn_effort", "projects_root")} == {
+        "accept_requests": False, "spawn_effort": "high", "projects_root": "/p"}
+    assert json.loads((bus / "po.json").read_text()) == {"listen": ["10.0.0.5:12399"],
+                                                         "db": str(tmp_path / "custom.db")}
+    (home / "mesh.json").unlink()
+    assert mesh_manager.MeshManager(home).status()["node_id"] == "node-x"  # node_id adopted from client.json host
+    mesh_id = m.status()["mesh_id"]
+    st = m.topology_sync({"mesh_id": mesh_id, "mesh_secret": "s" * 64, "master_node_id": "node-y",
+                          "master_url": "http://10.0.0.9:2222", "master_epoch": 9,
+                          "peers": [{"node_id": "node-y", "url": "http://10.0.0.9:2222"}],
+                          "peer_bus": {"node-x": {"po_url": "http://10.0.0.9:2223/api/agents/po",
+                                                  "bearer": "peer-bearer", "mail_key": "1" * 64}}})
+    assert st["role"] == "peer"                                       # master switch away: per-peer creds adopted
+    client3 = json.loads((bus / "client.json").read_text())
+    assert (client3["host"], client3["key"], client3["mail_key"]) == ("node-x", "peer-bearer", "1" * 64)
+    assert client3["spawn_effort"] == "high" and not (bus / "po.json").exists()
+    st = m.topology_sync({"mesh_id": mesh_id, "mesh_secret": "s" * 64, "master_node_id": "node-x",
+                          "master_url": "http://10.0.0.5:12345", "master_epoch": 10,
+                          "peers": [{"node_id": "node-y", "url": "http://10.0.0.9:2222"}]})
+    assert st["role"] == "master" and m.status()["node_id"] == "node-x"   # promotion keeps node_id
+    client4 = json.loads((bus / "client.json").read_text())
+    keys4 = json.loads((bus / "po-keys.json").read_text())
+    assert keys4["hosts"]["node-x"] == hashlib.sha256(client4["key"].encode()).hexdigest()
+    assert keys4["mail_keys"]["node-x"] == client4["mail_key"] == client["mail_key"]
+    assert st["peer_bus"]["node-y"]["mail_key"] == keys4["mail_keys"]["node-y"]
