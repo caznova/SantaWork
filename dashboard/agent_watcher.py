@@ -2216,13 +2216,15 @@ class Watcher:
         return data if isinstance(data, dict) else {}
 
     def _effective_chat_cli(self, cfg: Optional[dict] = None) -> str:
+        """Boss / mail-spawned sessions run ONLY on pi/maki (default maki); worker-only CLIs never boss here."""
         data = cfg if isinstance(cfg, dict) else self._read_pool_cfg()
         policy = data.get("engine_policy") if isinstance(data, dict) else None
         cli = policy.get("default_cli") if isinstance(policy, dict) else None
-        if cli not in ("claude", "pi", "maki"):
-            return "claude"
-        if cli in ("pi", "maki") and self.chat is not None and hasattr(self.chat, "_cli_bin"):
-            return cli if self.chat._cli_bin(cli) else "claude"
+        if cli not in ("pi", "maki"):
+            cli = "maki"
+        if self.chat is not None and hasattr(self.chat, "_cli_bin") and not self.chat._cli_bin(cli):
+            other = "pi" if cli == "maki" else "maki"
+            return other if self.chat._cli_bin(other) else cli
         return cli
 
     @staticmethod
@@ -2263,7 +2265,8 @@ class Watcher:
         return out
 
     def _default_boss_card_models(self, cfg: dict) -> tuple[Optional[str], list[str]]:
-        """Read `mode_routes.pinned.default_boss` card models (ALL providers pass, including prov != 'a').
+        """Read `mode_routes.pinned.default_boss` card models (gateway `a` and custom providers pass, including
+        prov != 'a'; worker-only native CLIs are skipped: Swarm pool workers, never a Boss `--model`).
         Returns (None, []) when `default_boss` is unset; (card_label, models) when configured."""
         routes = cfg.get("mode_routes") if isinstance(cfg, dict) else None
         pinned = routes.get("pinned") if isinstance(routes, dict) else None
@@ -2289,6 +2292,8 @@ class Watcher:
             if not isinstance(entry, dict):
                 continue
             prov = str(entry.get("provider") or "a").strip()
+            if prov in ("agy", "muse", "claude", "codex"):  # provider_gateway.NATIVE_PROVIDERS: Swarm pool only
+                continue
             mid = str(entry.get("model") or "").strip()
             if not mid:
                 continue
@@ -2489,6 +2494,8 @@ class Watcher:
                     if not isinstance(entry, dict):
                         continue
                     prov = str(entry.get("provider") or "a").strip()
+                    if prov in ("agy", "muse", "claude", "codex"):  # provider_gateway.NATIVE_PROVIDERS: Swarm pool only
+                        continue
                     mid = str(entry.get("model") or "").strip()
                     if not mid:
                         continue

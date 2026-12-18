@@ -3040,7 +3040,8 @@ def _resolve_pinned_boss_model(active_model: str) -> str:
 
     Any model supplied in a mail request (or trapped on an older session, e.g. terra) that is NOT
     inside the configured `default_boss` pinned card is ignored and replaced by an eligible model
-    from that card (all providers allowed, no prov != 'a' filter).
+    from that card (gateway `a` and custom providers allowed; worker-only native CLIs are skipped
+    everywhere: Swarm pool workers, never a Boss session model).
     """
     routes = _json_section(CONFIG_PATH, "mode_routes")
     pinned = routes.get("pinned") if isinstance(routes, dict) else None
@@ -3079,6 +3080,8 @@ def _resolve_pinned_boss_model(active_model: str) -> str:
         if not isinstance(entry, dict):
             continue
         prov = str(entry.get("provider") or "a").strip()
+        if prov in provider_gateway.NATIVE_PROVIDERS:
+            continue
         mid = str(entry.get("model") or "").strip()
         if not mid:
             continue
@@ -3086,6 +3089,8 @@ def _resolve_pinned_boss_model(active_model: str) -> str:
         if cand not in card_models:
             card_models.append(cand)
     if not card_models:
+        # ponytail: an all-native default_boss card falls back to the supplied model; hard-reject here too
+        # if Boss sessions must never carry worker-only ids even on a misconfigured card.
         return active_model
 
     def _tiers(m: str) -> tuple[str, str, str]:
@@ -3093,7 +3098,7 @@ def _resolve_pinned_boss_model(active_model: str) -> str:
         return m, base_m, re.sub(r"\[[^\]]*\]$", "", base_m)
 
     cur = str(active_model or "").strip()
-    if cur:
+    if cur and cur.split("/", 1)[0] not in provider_gateway.NATIVE_PROVIDERS:
         cur_t = _tiers(cur)
         for cm in card_models:
             cm_t = _tiers(cm)

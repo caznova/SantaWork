@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,8 @@ ERROR_OUTCOMES = frozenset({"exit", "stalled", "auth", "marker_unconfirmed"})
 VALID_OUTCOMES = OK_OUTCOMES | ERROR_OUTCOMES | {"aborted"}
 VALID_PICKS = frozenset({"weighted", "pinned", "relay", "cli_cap"})
 VALID_POOLS = frozenset({"fast", "normal", "pinned"})
-VALID_PROVIDERS = frozenset({"a", "agy", "muse"})
+VALID_PROVIDERS = frozenset({"a", "agy", "muse", "claude", "codex"})
+_CUSTOM_PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
 WINDOW_SECONDS: dict[str, float] = {
     "24h": 86400.0,
@@ -62,7 +64,7 @@ def _parse_ledger(path: Path) -> tuple[list[dict[str, Any]], float | None, int, 
             if (
                 pool not in VALID_POOLS
                 or pick not in VALID_PICKS
-                or provider not in VALID_PROVIDERS
+                or (provider not in VALID_PROVIDERS and not _CUSTOM_PROVIDER_RE.fullmatch(provider))
                 or not model
                 or outcome not in VALID_OUTCOMES
             ):

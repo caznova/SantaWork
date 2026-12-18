@@ -211,6 +211,26 @@ class PoolStatsUnitTests(unittest.TestCase):
         self.assertEqual(res["ledger"]["skipped_lines"], 3)
         self.assertEqual(res["windows"]["24h"]["attempts"], 1)
 
+    def test_swarm_native_and_custom_providers_counted_invalid_skipped(self) -> None:
+        self.path.write_text("\n".join([
+            _make_line(ts_start=self.now - 10, provider="claude", model="sonnet"),
+            _make_line(ts_start=self.now - 20, provider="codex", model="gpt-5.4"),
+            _make_line(ts_start=self.now - 30, provider="agy", model="gemini-4-argon"),
+            _make_line(ts_start=self.now - 40, provider="muse", model="muse-wonder-1.0"),
+            _make_line(ts_start=self.now - 50, provider="my-pool_2", model="custom-m"),
+            _make_line(ts_start=self.now - 60, provider="", model="no-provider"),
+            _make_line(ts_start=self.now - 70, provider="Bad Provider!", model="bad-id"),
+            _make_line(ts_start=self.now - 80, provider="UPPER", model="bad-case"),
+        ]) + "\n")
+        res = svc_pool_stats.pool_stats(self.path, self.now)
+        self.assertEqual(res["ledger"]["lines"], 5)
+        self.assertEqual(res["ledger"]["skipped_lines"], 3)
+        got = {(m["provider"], m["model"]) for m in res["windows"]["24h"]["models"]}
+        self.assertEqual(got, {
+            ("claude", "sonnet"), ("codex", "gpt-5.4"), ("agy", "gemini-4-argon"),
+            ("muse", "muse-wonder-1.0"), ("my-pool_2", "custom-m"),
+        })
+
     def test_cache_skips_reparse_when_mtime_and_size_unchanged(self) -> None:
         self.path.write_text(_make_line(ts_start=self.now - 100, model="cached-m") + "\n")
         with mock.patch.object(svc_pool_stats, "_parse_ledger", wraps=svc_pool_stats._parse_ledger) as spy:
@@ -244,7 +264,7 @@ class PoolStatsRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.home_patcher = mock.patch.object(Path, "home", return_value=Path(_tmp_home.name))
         self.home_patcher.start()
-        self.ledger = Path(_tmp_home.name) / ".santaclaude" / "model-attempts.jsonl"
+        self.ledger = Path(_tmp_home.name) / ".santawork" / "model-attempts.jsonl"
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         self.ledger.unlink(missing_ok=True)
 
@@ -424,7 +444,7 @@ V2.ui.menu = (_anchor, items) => {
 };
 
 let statsFixture = {
-  ledger: { path: "/Users/test/.santaclaude/model-attempts.jsonl", exists: false, first_ts: null, lines: 0, skipped_lines: 0 },
+  ledger: { path: "/Users/test/.santawork/model-attempts.jsonl", exists: false, first_ts: null, lines: 0, skipped_lines: 0 },
   windows: {
     "24h": { since: 1700000000, attempts: 0, errors: 0, models: [] },
     "7d": { since: 1699400000, attempts: 0, errors: 0, models: [] },
@@ -490,7 +510,7 @@ async function scenario() {
   await new Promise((r) => setTimeout(r, 30));
 
   const text1 = root1.textContent;
-  out.checks.missing_ledger_msg = text1.includes("No attempts recorded yet. The runner starts writing ~/.santaclaude/model-attempts.jsonl from the next swarm run.");
+  out.checks.missing_ledger_msg = text1.includes("No attempts recorded yet. The runner starts writing ~/.santawork/model-attempts.jsonl from the next swarm run.");
   out.checks.has_usage_heading = text1.includes("Usage");
   const catalogHeadings = () => walk(root1).filter((n) => n.classList && n.classList.contains("t-pool-cat-group"));
   const subgroupHeadings = () => walk(root1).filter((n) => n.classList && n.classList.contains("t-pool-cat-subgroup"));
@@ -531,7 +551,7 @@ async function scenario() {
 
   // 2) Mount with populated ledger
   statsFixture = {
-    ledger: { path: "/Users/test/.santaclaude/model-attempts.jsonl", exists: true, first_ts: 1700000100, lines: 5, skipped_lines: 1 },
+    ledger: { path: "/Users/test/.santawork/model-attempts.jsonl", exists: true, first_ts: 1700000100, lines: 5, skipped_lines: 1 },
     windows: {
       "24h": {
         since: 1700000000,
