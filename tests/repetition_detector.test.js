@@ -323,11 +323,12 @@ const tmp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const home = tmp('rep-home-'), root = tmp('rep-root-'), bin = tmp('rep-bin-');
 fs.mkdirSync(path.join(root, 'config'));
 const rotation = ['looper', 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
 }));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+case "$m" in
   looper)
     i=0
     while [ $i -lt 40 ]; do
@@ -346,7 +347,7 @@ process.env.PATH = `${bin}:${process.env.PATH}`;
 
 const { SupervisorBridge } = require(path.join(DIST, 'supervisor', 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'supervisor', 'dagRunner.js'));
-const ledger = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const ledger = path.join(home, '.santawork', 'model-attempts.jsonl');
 const badge = model => ({ provider: 'a', model, effort: 'low', backend: '9router' });
 const llm = (model, extras = {}) => ({ id: 'one', title: 'one', type: 'llm_worker', prompt: 'Review the dependency worktree.', scope: [],
   dependsOn: [], status: 'pending', liveLog: [], modelBadge: badge(model), ...extras });

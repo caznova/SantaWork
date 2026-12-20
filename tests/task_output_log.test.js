@@ -2,7 +2,7 @@
 //  - a task's output used to vanish with the run: live_log keeps 6 lines in the persisted snapshot and
 //    liveLog 2000 in memory, and the detached runner's own log holds only the final dashboard render —
 //    a landing script's passing test summaries were unreadable afterwards
-//  - every task must append its FULL output to ~/.santaclaude/runs/<pipelineId>/<taskId>.log
+//  - every task must append its FULL output to ~/.santawork/runs/<pipelineId>/<taskId>.log
 //    (stdout verbatim, stderr raw with an [ERR] prefix per line, one header per attempt, exit footer)
 //  - the persisted snapshot gains a log_file field pointing at it; the live log gains one 📄 line
 //  - a failure to write that file must never fail the task: one ⚠️ task log line instead
@@ -20,12 +20,13 @@ const root = tmp('tol-root-');
 const bin = tmp('tol-bin-');
 fs.mkdirSync(path.join(root, 'config'));
 const rot = ['bad', 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: rot } }, shared_pool: { rotation: rot }, engine_policy: { step_timeout_seconds: 60 },
 }));
 // stub CLI: argv is `--print --model <m> ...`; same shape as tests/swarm_worker.test.js
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+case "$m" in
   bad)  echo 'upstream exploded' >&2; exit 1 ;;
   leaked) printf 'NINEROUT' >&2
            printf '{"type":"assistant","message":{"content":[{"type":"text","text":"MAKI_GATE'
@@ -39,7 +40,7 @@ case "$3" in
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"chatty by chatty"}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"chatty done\\\\n**JOB DONE**"}'; exit 0 ;;
   *)    echo '{"type":"stream_event","event":{"type":"content_block_delta"}}'
-        echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '$3'"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
+        echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '"$m"'"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
         echo '{"type":"result","subtype":"success","is_error":false,"result":"done\\\\n**JOB DONE**"}'; exit 0 ;;
 esac
 `, { mode: 0o755 });
@@ -75,10 +76,10 @@ const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'u
 const repo = () => { const d = tmp('tol-repo-'); git(d, 'init', '-q'); git(d, 'commit', '-q', '--allow-empty', '-m', 'one'); return d; };
 const flush = (ms = 300) => new Promise(r => setTimeout(r, ms)); // the persister throttles to one write per 200ms
 
-test('taskLogPath lives under ~/.santaclaude/runs and sanitizes ids like worktree names', () => {
+test('taskLogPath lives under ~/.santawork/runs and sanitizes ids like worktree names', () => {
   assert.strictEqual(taskLogPath('pipe_x', 'printer'),
-                     path.join(home, '.santaclaude', 'runs', 'pipe_x', 'printer.log'));
-  assert.strictEqual(taskLogPath('pipe y', 'a/b:c'), path.join(home, '.santaclaude', 'runs', 'pipe_y', 'a_b_c.log'));
+                     path.join(home, '.santawork', 'runs', 'pipe_x', 'printer.log'));
+  assert.strictEqual(taskLogPath('pipe y', 'a/b:c'), path.join(home, '.santawork', 'runs', 'pipe_y', 'a_b_c.log'));
 });
 
 test('script task: all 300 stdout lines, raw [ERR] stderr, header and exit 0 footer land in the file', async () => {
@@ -103,7 +104,7 @@ test('script task: all 300 stdout lines, raw [ERR] stderr, header and exit 0 foo
   assert.ok(body.startsWith('=== '), 'the header is the first thing in the file');
   assert.ok(body.indexOf('exit 0 after') > body.indexOf('[ERR] err-three'), 'the footer closes the record');
 
-  const docFile = path.join(home, '.santaclaude', 'pipelines', `${p.pipelineId}.json`);
+  const docFile = path.join(home, '.santawork', 'pipelines', `${p.pipelineId}.json`);
   const doc = JSON.parse(fs.readFileSync(docFile, 'utf8'));
   assert.ok(doc.tasks[0].live_log.length <= 6, `persisted live_log stays a 6-line tail, got ${doc.tasks[0].live_log.length}`);
   assert.strictEqual(doc.tasks[0].log_file, file, 'snapshot log_file points at the full record');
@@ -297,8 +298,8 @@ test('chatty llm worker (20000 stream events): the last event and the footer are
 
 test('unwritable runs dir: the task still completes with one ⚠️ task log line and no exception', async () => {
   const h2 = tmp('tol-home2-');
-  fs.mkdirSync(path.join(h2, '.santaclaude'));
-  fs.writeFileSync(path.join(h2, '.santaclaude', 'runs'), 'not a directory'); // runs is now a FILE
+  fs.mkdirSync(path.join(h2, '.santawork'));
+  fs.writeFileSync(path.join(h2, '.santawork', 'runs'), 'not a directory'); // runs is now a FILE
   const saved = process.env.HOME;
   process.env.HOME = h2;
   try {
@@ -312,7 +313,7 @@ test('unwritable runs dir: the task still completes with one ⚠️ task log lin
     assert.strictEqual(await runner().executePipeline(l, repo()), true, 'llm worker unaffected');
     assert.strictEqual(l.tasks[0].status, 'completed');
     assert.match(l.tasks[0].liveLog.join('\n'), /⚠️ task log: /);
-    assert.ok(!fs.existsSync(path.join(h2, '.santaclaude', 'runs', l.pipelineId)), 'no partial log dir');
+    assert.ok(!fs.existsSync(path.join(h2, '.santawork', 'runs', l.pipelineId)), 'no partial log dir');
   } finally {
     process.env.HOME = saved;
   }
@@ -321,8 +322,8 @@ test('unwritable runs dir: the task still completes with one ⚠️ task log lin
 // Regression for the remote host incident (pipe_mwxbk99wp4gr.json bloated to 6.4 MB): pi occasionally emits one
 // huge malformed/truncated NDJSON line (observed: a ~2.1 MB broken {"type":"agent_end","messages":[... record).
 // render()'s JSON.parse catch returned it verbatim into task.liveLog and pipelineSnapshot() persisted it into
-// ~/.santaclaude/pipelines/*.json on every state flush. Only the live-log VIEW is bounded now: the verbatim
-// bytes still land in ~/.santaclaude/runs/<pipelineId>/<taskId>.log via TaskLogWriter.
+// ~/.santawork/pipelines/*.json on every state flush. Only the live-log VIEW is bounded now: the verbatim
+// bytes still land in ~/.santawork/runs/<pipelineId>/<taskId>.log via TaskLogWriter.
 test('a >100 KB malformed NDJSON line is capped in liveLog and pipelines/*.json, but kept verbatim in the task log', async () => {
   const { PiStreamLog } = require(path.join(DIST, 'cliBackends.js'));
   const { appendLog, MAX_LIVE_LOG_LINE_CHARS, TaskLogWriter } = require(path.join(DIST, 'workerOutput.js'));
@@ -344,7 +345,7 @@ test('a >100 KB malformed NDJSON line is capped in liveLog and pipelines/*.json,
 
   const persist = createPipelinePersister({ cwd: root, sessionId: null });
   persist(p, true);
-  const doc = JSON.parse(fs.readFileSync(path.join(home, '.santaclaude', 'pipelines', `${p.pipelineId}.json`), 'utf8'));
+  const doc = JSON.parse(fs.readFileSync(path.join(home, '.santawork', 'pipelines', `${p.pipelineId}.json`), 'utf8'));
   assert.strictEqual(doc.tasks[0].live_log.length, 3);
   for (const l of doc.tasks[0].live_log) assert.ok(l.length <= MAX_LIVE_LOG_LINE_CHARS + 1, `persisted live_log line capped: ${l.length}`);
   assert.strictEqual(doc.tasks[0].live_log.at(-1), 'short and sweet', 'normal short lines pass through unchanged');
@@ -358,7 +359,7 @@ test('a >100 KB malformed NDJSON line is capped in liveLog and pipelines/*.json,
   appendLog(p.tasks[0], full);
   assert.ok(p.tasks[0].liveLog.at(-1).length <= MAX_LIVE_LOG_LINE_CHARS + 1, 'its live-log view is still bounded');
 
-  // ... and the full verbatim line still lands in ~/.santaclaude/runs/<pipelineId>/<taskId>.log
+  // ... and the full verbatim line still lands in ~/.santawork/runs/<pipelineId>/<taskId>.log
   const w = new TaskLogWriter(p.pipelineId, 'bloated', m => assert.fail(m));
   w.writePi(huge + '\n');
   await w.end('=== exit 0 ===');
@@ -373,7 +374,7 @@ test('task.liveLog pushed outside appendLog is still capped by pipelineSnapshot'
   const p = pipeline([t]);
   const persist = createPipelinePersister({ cwd: root, sessionId: null });
   persist(p, true);
-  const doc = JSON.parse(fs.readFileSync(path.join(home, '.santaclaude', 'pipelines', `${p.pipelineId}.json`), 'utf8'));
+  const doc = JSON.parse(fs.readFileSync(path.join(home, '.santawork', 'pipelines', `${p.pipelineId}.json`), 'utf8'));
   assert.deepStrictEqual(doc.tasks[0].live_log, ['x'.repeat(MAX_LIVE_LOG_LINE_CHARS) + '…', 'normal line']);
 });
 

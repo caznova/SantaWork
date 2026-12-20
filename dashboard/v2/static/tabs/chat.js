@@ -475,7 +475,7 @@ function renderMessages() {
         const toolState = node("span", { class: "chat-tool-state" }, chatStatus("idle", "Ready"));
         const summary = node("summary", {}, node("span", { class: "mono", text: block.name || "Tool" }),
           node("span", { class: "chat-tool-summary", text: hint ? " · " + hint : "" }), toolState);
-        if (block.name === "Bash" && String(block.input?.command || "").includes("index.js") && String(block.input.command).includes(" run ")) {
+        if (/^bash$/i.test(String(block.name || "")) && String(block.input?.command || "").includes("index.js") && String(block.input.command).includes(" run ")) {
           const jump = node("button", { class: "btn ghost sm", type: "button", text: "View in Swarm", onClick: (event) => {
             event.stopPropagation(); openSwarm(view.sid);
           } });
@@ -1402,7 +1402,7 @@ function showModelPicker() {
 async function deleteChat(chat) {
   const state = view;
   if (!state || !chat?.session_id) return;
-  const accepted = await state.ctx.confirm({ title: "Delete chat?", body: "Remove “" + labelFor(chat) + "” from the chat list. The Claude transcript file remains on disk." +
+  const accepted = await state.ctx.confirm({ title: "Delete chat?", body: "Remove “" + labelFor(chat) + "” from the chat list. The session transcript file remains on disk." +
     (chat.busy ? " Its running turn will be stopped first." : ""), confirmLabel: "Delete chat", cancelLabel: "Keep chat", danger: true });
   if (!accepted || state !== view) return;
   try {

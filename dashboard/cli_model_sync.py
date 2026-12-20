@@ -308,7 +308,11 @@ def sync_cli_models(config_path=None, targets=TARGETS, home: Path | str | None =
     config_path = config_path or svc_common.config_path()
     home = Path(home or os.environ.get("HOME") or str(Path.home()))
     providers = _providers(config_path, home)
-    secrets = svc_common.santawork_home() / "provider-secrets.json"
+    secrets = (
+        svc_common.santawork_home() / "provider-secrets.json"
+        if (os.environ.get("SANTAWORK_HOME") or os.environ.get("SANTACLAUDE_HOME"))
+        else home / ".santawork" / "provider-secrets.json"
+    )
     sync = {"pi": _sync_pi, "maki": _sync_maki}
     return {
         "status": "ok",

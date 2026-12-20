@@ -61,14 +61,16 @@ function fixture(t, tasks, options = {}) {
   const originalSpawn = cp.spawn, originalModels = backends.getAgyModels;
   backends.getAgyModels = () => ({ ok: true, models: new Set(['gem-a-low']) });
   cp.spawn = (_command, _args, opts) => {
-    if (!['claude', 'agy', 'muse'].includes(_command)) return originalSpawn(_command, _args, opts);
+    const baseCmd = path.basename(_command);
+    if (!['maki', 'pi', 'claude', 'agy', 'muse'].includes(baseCmd)) return originalSpawn(_command, _args, opts);
     const id = path.basename(opts.cwd);
     if (options.throwSpawn === id) throw Error('fake spawn failure');
     const child = new EventEmitter();
     child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    child.stdin = new EventEmitter(); child.stdin.end = () => {};
     child.pid = 900000000 + starts.length; child.kill = () => true;
     begin(id, () => {
-      const text = _command === 'agy'
+      const text = baseCmd === 'agy'
         ? '{"event":"result","result":{"status":"SUCCESS","response":"ok\\n**JOB DONE**"}}\n'
         : '{"type":"result","result":"ok\\n**JOB DONE**"}\n';
       child.stdout.emit('data', Buffer.from(text));
@@ -195,7 +197,7 @@ test('a thrown spawn releases both permits so queued siblings finish', async t =
   const f = fixture(t, [task('broken', 'agy'), task('next', 'agy'), task('other')], { throwSpawn: 'broken' });
   assert.equal(await f.run(), false);
   assert.match(f.p.tasks[0].liveLog.join('\n'), /Worker crashed: fake spawn failure/);
-  assert.match(fs.readFileSync(path.join(home, '.santaclaude', 'runs', f.p.pipelineId, 'broken.log'), 'utf8'),
+  assert.match(fs.readFileSync(path.join(home, '.santawork', 'runs', f.p.pipelineId, 'broken.log'), 'utf8'),
     /=== attempt ended before completion ===/);
   assert.deepEqual(f.p.tasks.map(t => t.status), ['failed', 'completed', 'completed']);
   assert.equal(f.slots.busy('agy'), 0);

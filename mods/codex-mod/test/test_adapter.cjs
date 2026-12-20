@@ -152,6 +152,7 @@ test('Codex lifecycle through compiled SantaClaude Core', async t => {
   });
   const env = {
     PATH: process.env.PATH, HOME: home, CODEX_HOME: codex, SANTACLAUDE_ROOT: core,
+    SANTAWORK_SCAN_HARNESS_SKILLS: '1',
     SANTA_DASHBOARD_PORT: dashPort, SANTA_SKILL_RESOLVER_URL: `http://127.0.0.1:${resolverPort}`, SANTA_WORKER_MEMORY_URL: `http://127.0.0.1:${memoryPort}`,
     SANTA_PYTHON_BIN: shim, SANTA_DASHBOARD_SCRIPT: dashboard, SANTA_WATCHER_SCRIPT: watcher, SANTA_OSASCRIPT_BIN: shim,
   };

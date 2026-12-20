@@ -15,13 +15,14 @@ const bin = tmp('stall-bin-');
 fs.mkdirSync(path.join(root, 'config'));
 const models = ['idle-busy', 'ctxlimit', 'usage-busy', 'prose', 'good', 'retryable-error', 'chatty', 'chatty-second'];
 const rotation = models.map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
 }));
 const pids = tmp('stall-pids-');
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-printf '%s\\n' "$$" > "$SW_PIDS/root-$3-$$"
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+printf '%s\\n' "$$" > "$SW_PIDS/root-$m-$$"
+case "$m" in
   idle-busy)
     echo '{"type":"stream_event","event":{"type":"message_start"}}'
     perl -e 'setpgrp(0,0); exec @ARGV' /bin/sh -c 'while :; do :; done' &
@@ -65,7 +66,7 @@ process.env.PATH = `${bin}:${process.env.PATH}`;
 const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist');
 const { SupervisorBridge } = require(path.join(DIST, 'supervisor', 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'supervisor', 'dagRunner.js'));
-const ledger = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const ledger = path.join(home, '.santawork', 'model-attempts.jsonl');
 const badge = model => ({ provider: 'a', model, effort: 'low', backend: '9router' });
 const llm = (model, extras = {}) => ({ id: 'one', title: 'one', type: 'llm_worker', prompt: 'do it', scope: [],
   dependsOn: [], status: 'pending', liveLog: [], modelBadge: badge(model), ...extras });
@@ -111,7 +112,7 @@ test('idle worker kills an own-group CPU-busy tool child and records a stalled a
     assert.strictEqual(p.tasks[0].exitCode, 124);
     assert.ok(await waitFor(() => recorded('busy-').length > 0, 1000), 'stub started the busy tool');
     assert.ok(await waitFor(() => recorded('busy-').every(pid => !alive(pid)), 2000), 'busy tool is dead');
-    const log = fs.readFileSync(path.join(home, '.santaclaude', 'runs', p.pipelineId, 'one.log'), 'utf8');
+    const log = fs.readFileSync(path.join(home, '.santawork', 'runs', p.pipelineId, 'one.log'), 'utf8');
     assert.match(log, /watchdog kill: stalled: no stream-json event/);
     assert.match(log, /=== stalled/);
     assert.match(p.tasks[0].liveLog.join('\n'), /watchdog kill:/);
@@ -141,7 +142,7 @@ test('watchdog kills the worker group when ps is unavailable', { timeout: 20000 
     const rootPid = recorded('root-').find(pid => !rootsBefore.has(pid));
     assert.ok(rootPid, 'stub recorded the worker root pid');
     assert.ok(await waitFor(() => !alive(rootPid), 2000), 'worker root is dead');
-    const log = fs.readFileSync(path.join(home, '.santaclaude', 'runs', p.pipelineId, 'one.log'), 'utf8');
+    const log = fs.readFileSync(path.join(home, '.santawork', 'runs', p.pipelineId, 'one.log'), 'utf8');
     assert.match(log, /=== watchdog kill: stalled:.*signalled pgid \d+ \(ps unavailable: group fallback\) ===/);
   } finally {
     process.env.PATH = originalPath;
@@ -209,7 +210,7 @@ test('assistant prose about a context limit completes without a watchdog kill or
   assert.strictEqual(lines[0].attempt, 1);
   assert.strictEqual(lines[0].model, 'prose');
   assert.strictEqual(lines[0].outcome, 'ok');
-  const log = fs.readFileSync(path.join(home, '.santaclaude', 'runs', p.pipelineId, 'one.log'), 'utf8');
+  const log = fs.readFileSync(path.join(home, '.santawork', 'runs', p.pipelineId, 'one.log'), 'utf8');
   assert.doesNotMatch(log, /watchdog kill/);
 });
 

@@ -207,14 +207,15 @@ function actionItems(snapshot) {
   });
 }
 
-async function fetchSnapshot(shared) {
+async function fetchSnapshot(shared, opts) {
   const get = shared?.get || V2.api.get;
+  const includeGoals = opts?.includeGoals !== false;
   const calls = {
     status: shared?.status ?? get("/api/status"),
     hierarchy: get("/api/hierarchy"),
     knowledge: get("/api/svc/knowledge/overview", { days: 1 }),
-    goals: get("/api/svc/goals/list", { status: "open" }),
   };
+  if (includeGoals) calls.goals = get("/api/svc/goals/list", { status: "open" });
   const keys = Object.keys(calls);
   const settled = await Promise.allSettled(Object.values(calls));
   // Keep each widget's last good response while another source retries; a partial poll must not blank the page.
@@ -1196,7 +1197,7 @@ async function load(root, ctx, forceFreshness) {
 
 async function navSnapshot(shared) {
   // The shell asks while this route may be unmounted, so this must not reuse an old page snapshot.
-  return fetchSnapshot(shared);
+  return fetchSnapshot(shared, { includeGoals: false });
 }
 
 V2.register({

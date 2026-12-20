@@ -16,11 +16,11 @@ const probe = path.join(tmp('nr-probe-'), 'probe.jsonl');
 const promptProbe = path.join(tmp('nr-prompt-'), 'prompt.txt');
 const secret = 'ninerouter-test-key-not-for-logs';
 fs.mkdirSync(path.join(root, 'config'));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: [{ provider: 'a', model: 'stub', weight: 1 }] } },
   shared_pool: { rotation: [{ provider: 'a', model: 'stub', weight: 1 }] }, engine_policy: { step_timeout_seconds: 60 },
 }));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+fs.writeFileSync(path.join(bin, 'maki'), `#!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -104,7 +104,7 @@ test('9router need supplies credentials only to its worker, calls the fake gatew
     assert.match(neededPrompt, /NINEROUTER_URL\/NINEROUTER_KEY are in env for 9router image\/TTS; pass via Authorization header only — never print\/echo\/write the key\./);
     assert.doesNotMatch(neededPrompt, new RegExp(secret));
     for (const id of ['9router', '9router-image', '9router-tts']) assert.ok(fs.existsSync(path.join(needed.worktreeDir, '.santa', 'skills', id, 'SKILL.md')));
-    const state = path.join(home, '.santaclaude');
+    const state = path.join(home, '.santawork');
     assert.ok(!treeContains(state, secret), 'runner state must not contain the key');
     assert.ok(!treeContains(p.tasks[0].worktreeDir, secret), 'worktree must not contain the key');
   } finally { await new Promise(resolve => server.close(resolve)); }
@@ -156,5 +156,5 @@ test('only an explicitly opted-in script receives the resolved task key', async 
   ], async () => ({ env: { NINEROUTER_KEY: value, NINEROUTER_URL: 'http://127.0.0.1' } }));
   assert.ok(ok);
   assert.doesNotMatch(JSON.stringify(p.tasks.map(t => t.liveLog)), /dummy-approved-gateway/);
-  assert.ok(!treeContains(path.join(home, '.santaclaude', 'runs', p.pipelineId), value));
+  assert.ok(!treeContains(path.join(home, '.santawork', 'runs', p.pipelineId), value));
 });

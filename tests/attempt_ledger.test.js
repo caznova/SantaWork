@@ -1,4 +1,4 @@
-// Permanent append-only attempt ledger (~/.santaclaude/model-attempts.jsonl, real code via mods/claude-mod/dist,
+// Permanent append-only attempt ledger (~/.santawork/model-attempts.jsonl, real code via mods/claude-mod/dist,
 // `claude` is a stub on PATH): pool stats were impossible — pipeline state keeps only the FINAL model per task,
 // live_log is trimmed, relays leave no record. Every settled attempt must append exactly one line matching the
 // reader contract (another worker builds the dashboard reader against it), a task cancelled upstream writes
@@ -17,7 +17,7 @@ const root = tmp('ledger-root-');
 const bin = tmp('ledger-bin-');
 fs.mkdirSync(path.join(root, 'config'));
 const rot = ['bad', 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: rot } }, shared_pool: { rotation: rot },
   engine_policy: { step_timeout_seconds: 60 },
 }));
@@ -25,13 +25,14 @@ fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
 // nomarker exits 0 with a full report that merely lacks "JOB DONE": exit 0 completes the task.
 // When LEDGER_CALLS is set, every invocation (worker or any confirmation spawn) appends one
 // newline-flattened line (the -p prompt itself contains newlines).
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-[ -n "$LEDGER_CALLS" ] && { printf '%s' "$3 $*" | tr '\\n' ' '; printf '\\n'; } >> "$LEDGER_CALLS"
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+[ -n "$LEDGER_CALLS" ] && { printf '%s' "$m $*" | tr '\\n' ' '; printf '\\n'; } >> "$LEDGER_CALLS"
+case "$m" in
   bad)      echo 'upstream exploded' >&2; exit 1 ;;
   nomarker) echo '{"type":"result","subtype":"success","is_error":false,"result":"Stopped: port busy, see report"}'; exit 0 ;;
   *)        echo '{"type":"stream_event",{"type":"content_block_delta"}}'
-            echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '$3'"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
+            echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '"$m"'"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
             echo '{"type":"result","subtype":"success","is_error":false,"result":"done\\\\n**JOB DONE**"}'; exit 0 ;;
 esac
 `, { mode: 0o755 });
@@ -44,7 +45,7 @@ const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist', 'supervisor')
 const { SupervisorBridge } = require(path.join(DIST, 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'dagRunner.js'));
 
-const LEDGER = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const LEDGER = path.join(home, '.santawork', 'model-attempts.jsonl');
 // the exact key set and order of the contract (schema v1)
 const KEYS = ['v', 'ts_start', 'ts_end', 'duration_ms', 'pipeline_id', 'pipeline', 'task_id', 'cwd',
   'attempt', 'pool', 'pick', 'provider', 'model', 'effort', 'effort_source', 'outcome', 'exit_code', 'reason', 'relay_to'];
@@ -189,7 +190,7 @@ test('a task cancelled by an upstream failure writes no line', async () => {
 test('an unwritable ledger path warns exactly once and the task still completes', async () => {
   const r = runner(); // bridge/router/slots bind to the working HOME before it is broken
   const h2 = tmp('ledger-home2-');
-  fs.writeFileSync(path.join(h2, '.santaclaude'), 'not a directory'); // the state dir is now a FILE
+  fs.writeFileSync(path.join(h2, '.santawork'), 'not a directory'); // the state dir is now a FILE
   const saved = process.env.HOME;
   process.env.HOME = h2;
   try {
@@ -199,7 +200,7 @@ test('an unwritable ledger path warns exactly once and the task still completes'
     const warns = p.tasks[0].liveLog.filter(l => l.startsWith('⚠️ attempt ledger:'));
     assert.strictEqual(warns.length, 1,
       `expected exactly one ledger warning (warn once per process), got ${warns.length}: ${warns.join(' | ')}`);
-    assert.ok(!fs.existsSync(path.join(h2, '.santaclaude', 'model-attempts.jsonl')), 'nothing was written');
+    assert.ok(!fs.existsSync(path.join(h2, '.santawork', 'model-attempts.jsonl')), 'nothing was written');
   } finally {
     process.env.HOME = saved;
     fs.rmSync(h2, { recursive: true, force: true });

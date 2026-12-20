@@ -24,7 +24,7 @@ const rotation = [
   { provider: 'agy', model: 'agy-second', weight: 2 },
   { provider: 'a', model: 'glm-third', weight: 1 },
 ];
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: {
     enabled: ['fast', 'pinned'],
     fast: { rotation },
@@ -66,14 +66,16 @@ fi
 printf '%s %s\\n' "$SANTA_TASK_ID" "$7" >> "${runs}"
 ${failRelayOnce}printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"ok\\n**JOB DONE**"}}'
 `, { mode: 0o755 });
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-printf '%s %s\\n' "$SANTA_TASK_ID" "$3" >> "${runs}"
-printf '%s %s\\n' "$SANTA_TASK_ID" "$*" >> "${runs}.argv"
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+printf '%s %s\\n' "$SANTA_TASK_ID" "$m" >> "${runs}"
+thinking=$(grep 'always_thinking' "$XDG_CONFIG_HOME/maki/init.lua" 2>/dev/null | tr -d ' ')
+printf '%s %s %s\\n' "$SANTA_TASK_ID" "$*" "$thinking" >> "${runs}.argv"
 ${failRelayOnce}printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok\\n**JOB DONE**"}'
 `, { mode: 0o755 });
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
 const task = (id, extra = {}) => ({ id, type: 'llm_worker', prompt: 'do it', ...extra });
-const configPath = path.join(root, 'config', 'santaclaude.json');
+const configPath = path.join(root, 'config', 'santawork.json');
 /** Rewrite only the ticks before a run (pools stay put); today's default is fast + normal. */
 function setEnabled(enabled) {
   const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -88,7 +90,8 @@ function run(tasks, specExtra = {}, enabled = ['fast', 'pinned']) {
   fs.rmSync(runs, { force: true });
   fs.rmSync(`${runs}.argv`, { force: true });
   fs.rmSync(`${runs}.relay-once`, { force: true });
-  fs.rmSync(path.join(home, '.santaclaude', 'pinned-recent-failures.json'), { force: true });
+  fs.rmSync(path.join(home, '.santawork', 'pinned-recent-failures.json'), { force: true });
+  fs.rmSync(path.join(home, '.santawork', 'pool-fast-default.json'), { force: true });
   // --foreground: these tests assert the blocking contract (final dashboard + stub side effects), not the launch receipt
   const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'mods/claude-mod', 'dist', 'index.js'), 'run', 'spec.json', '--foreground'], {
     cwd: repo, encoding: 'utf8', timeout: 60000,
@@ -97,7 +100,7 @@ function run(tasks, specExtra = {}, enabled = ['fast', 'pinned']) {
   });
   assert.ifError(result.error);
   const lines = fs.existsSync(runs) ? fs.readFileSync(runs, 'utf8').trim().split('\n').filter(Boolean) : [];
-  const folder = path.join(home, '.santaclaude', 'pipelines');
+  const folder = path.join(home, '.santawork', 'pipelines');
   const snapshots = fs.existsSync(folder) ? fs.readdirSync(folder).map(file => path.join(folder, file)) : [];
   const latest = snapshots.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
   const logs = latest ? Object.fromEntries(JSON.parse(fs.readFileSync(latest, 'utf8')).tasks.map(t => [t.id, t.live_log])) : {};
@@ -105,13 +108,13 @@ function run(tasks, specExtra = {}, enabled = ['fast', 'pinned']) {
 }
 
 test('excludeProviders skips muse on the fast pool; a pinned task limited to muse still gets muse', () => {
-  // `filtered` blocks `plain`, so it draws from fast (round-robin): muse is next but excluded → agy-second.
+  // `filtered` explicitly runs on fast (round-robin): muse is next but excluded → agy-second.
   // `plain` draws from pinned (default_job general); allowProviders: muse leaves exactly one candidate.
-  const { output, lines } = run([task('filtered', { excludeProviders: ['muse'] }),
+  const { output, lines } = run([task('filtered', { mode: 'fast', excludeProviders: ['muse'] }),
                                  task('plain', { dependsOn: ['filtered'], allowProviders: ['muse'] })]);
   assert.match(output, /all tasks passed/);
   assert.deepStrictEqual(lines, ['filtered agy-second-low', 'plain muse-first']);
-  assert.match(output, /Pool: fast \(blocks plain\).*excludeProviders: muse/);
+  assert.match(output, /Pool: fast \(task mode in spec\).*excludeProviders: muse/);
 });
 
 test('needs main-checkout and sockets automatically exclude muse, but 9router does not', () => {
@@ -155,8 +158,8 @@ test('provider filters apply to pinned picks; no eligible pinned model fails fas
   assert.match(noAgy.output, /all tasks passed/);
   assert.deepStrictEqual(noAgy.lines, ['crit gpt-6-astra[1m]']);
   assert.match(noAgy.logs.crit.join('\n'), /→ a\/gpt-6-astra\[1m\] \(effort: high \(spec\), pool: pinned, job crit \(card crit\)/);
-  // and the claude worker is actually launched at that effort, not just labelled with it
-  assert.match(fs.readFileSync(`${runs}.argv`, 'utf8'), /^crit --print --model gpt-6-astra\[1m\] .* --effort high$/m);
+  // and the maki worker is actually launched with that model and effort in its generated init.lua
+  assert.match(fs.readFileSync(`${runs}.argv`, 'utf8'), /^crit --print .* --model 9router\/gpt-6-astra\[1m\] .* always_thinking="high",$/m);
   // muse is in fast but not in pinned crit card: the task must fail, not borrow a muse model from another pool
   const museOnly = run([task('crit', { mode: 'pinned', job: 'crit', allowProviders: ['muse'] })], {}, PIN);
   assert.match(museOnly.output, /No eligible model in pinned pool \(job crit, card crit\)/);

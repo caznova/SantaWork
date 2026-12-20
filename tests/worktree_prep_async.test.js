@@ -35,10 +35,10 @@ function fixture(t, files = 0, staged = false) {
     for (let i = 0; i < files; i++) fs.writeFileSync(path.join(library, `f${i}`), 'cache');
   }
   const rotation = [{ provider: 'a', model: 'fixture', weight: 1 }];
-  fs.writeFileSync(path.join(dir, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(dir, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 30 },
   }));
-  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, 'maki'), `#!${process.execPath}
 const fs=require('fs'), path=require('path');
 fs.readFileSync(0,'utf8');
 const id=process.env.SANTA_TASK_ID, file=path.join(process.env.HOME,id+'.json');
@@ -71,7 +71,7 @@ if(id==='victim') {
     return { start, id, child, output: () => output, finish: async () => {
       await until(() => child.exitCode !== null || child.signalCode !== null);
       return closed;
-    }, state: () => JSON.parse(fs.readFileSync(path.join(home, '.santaclaude/pipelines', id + '.json'), 'utf8')) };
+    }, state: () => JSON.parse(fs.readFileSync(path.join(home, '.santawork/pipelines', id + '.json'), 'utf8')) };
   };
   return { dir, repo, home, env, git, library, launch, capture };
 }
@@ -166,7 +166,7 @@ test('SF1 T4: no-worktree scripts get private scratch and SANTA_REPO, with safe 
   assert.equal(r.state().status, 'completed', r.output());
   for (const id of ['empty', 'keep']) {
     const record = f.capture(id);
-    assert.equal(record.cwd, path.join(f.home, '.santaclaude/scratch', r.id, id));
+    assert.equal(record.cwd, path.join(f.home, '.santawork/scratch', r.id, id));
     assert.equal(record.repo, f.repo); assert.equal(record.mode, 0o700); assert.equal(record.library, false);
     assert.ok(!fs.existsSync(path.join(f.repo, '.worktrees', 'task_' + id)));
   }
@@ -177,7 +177,7 @@ test('SF1 T4: no-worktree scripts get private scratch and SANTA_REPO, with safe 
 
 for (const level of ['root', 'pipeline']) {
   test(`SF1 R2: reject symlinked scratch ${level} before spawn`, { timeout: 60000 }, async t => {
-    const f = fixture(t), root = path.join(f.home, '.santaclaude/scratch');
+    const f = fixture(t), root = path.join(f.home, '.santawork/scratch');
     const offending = level === 'root' ? root : path.join(root, 'pipe_sf1_0');
     fs.mkdirSync(path.dirname(offending), { recursive: true });
     fs.symlinkSync(f.repo, offending, 'dir');
@@ -205,7 +205,7 @@ test('SF1 R2: HOME through a symlinked parent uses the physical scratch cwd', { 
   const r = f.launch([script('physical', 'pwd > "$HOME/cwd"; printf kept > output', { worktree: 'none' })]);
   assert.equal(await r.finish(), 0, r.output());
   assert.equal(r.state().status, 'completed', r.output());
-  const expected = path.join(f.home, '.santaclaude/scratch', r.id, 'physical');
+  const expected = path.join(f.home, '.santawork/scratch', r.id, 'physical');
   assert.equal(r.state().tasks[0].worktree, expected);
   assert.equal(fs.readFileSync(path.join(f.home, 'cwd'), 'utf8').trim(), expected);
   for (const dir of [path.dirname(path.dirname(expected)), path.dirname(expected), expected]) {
@@ -217,7 +217,7 @@ test('SF1 R2: HOME through a symlinked parent uses the physical scratch cwd', { 
 });
 
 test('SF1 R2: a symlinked task directory fails only that task, without touching its sibling', { timeout: 60000 }, async t => {
-  const f = fixture(t), parent = path.join(f.home, '.santaclaude/scratch/pipe_sf1_0');
+  const f = fixture(t), parent = path.join(f.home, '.santawork/scratch/pipe_sf1_0');
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
   const offending = path.join(parent, 'bad');
   fs.symlinkSync(f.repo, offending, 'dir');
@@ -241,7 +241,7 @@ for (const target of ['main', 'linked']) {
     if (target === 'linked') f.git('worktree', 'add', '--detach', checkout, 'HEAD');
     const storage = path.join(checkout, 'storage');
     fs.mkdirSync(storage);
-    fs.symlinkSync(storage, path.join(f.home, '.santaclaude'), 'dir');
+    fs.symlinkSync(storage, path.join(f.home, '.santawork'), 'dir');
     const r = f.launch([script('escape', 'printf spawned > "$HOME/spawned"', { worktree: 'none' })]);
     assert.equal(await r.finish(), 0, r.output());
     assert.equal(r.state().tasks[0].status, 'failed');
@@ -254,7 +254,7 @@ for (const target of ['main', 'linked']) {
 test('SF1 R2: a symlinked Santa storage ancestor outside checkouts remains supported', { timeout: 60000 }, async t => {
   const f = fixture(t), storage = path.join(f.dir, 'storage');
   fs.mkdirSync(storage);
-  fs.symlinkSync(storage, path.join(f.home, '.santaclaude'), 'dir');
+  fs.symlinkSync(storage, path.join(f.home, '.santawork'), 'dir');
   const r = f.launch([script('normal', 'pwd > "$HOME/cwd"', { worktree: 'none' })]);
   assert.equal(await r.finish(), 0, r.output());
   assert.equal(r.state().status, 'completed', r.output());
@@ -299,7 +299,7 @@ fs.mkdirSync=function(dir,...args){
       script('blocker', 'printf ready > "$HOME/ready"; while test ! -f "$HOME/release"; do printf "holding slot\\n"; sleep 0.02; done', { worktree: 'none' }),
       target,
     ], ['--parallel', '1']);
-    const dir = path.join(f.home, '.santaclaude/scratch', r.id, 'target');
+    const dir = path.join(f.home, '.santawork/scratch', r.id, 'target');
     try {
       await until(() => fs.existsSync(held));
       assert.ok(fs.existsSync(dir), 'real mkdir has finished');
@@ -345,7 +345,7 @@ if(args.join(' ')==='worktree list --porcelain -z') {
     const observer = path.join(f.dir, 'observe-spawn.cjs'), spawnRecord = path.join(f.home, 'worker-spawn');
     fs.writeFileSync(observer, `const cp=require('node:child_process'),fs=require('node:fs'),original=cp.spawn;
 cp.spawn=function(command,args,opts){
-  if(command==='claude'||(opts?.shell&&String(command).includes('target.json')))
+  if(command==='maki'||command==='claude'||(opts?.shell&&String(command).includes('target.json')))
     fs.appendFileSync(${JSON.stringify(spawnRecord)},JSON.stringify({command,args})+'\\n');
   return original.apply(this,arguments);
 };`);

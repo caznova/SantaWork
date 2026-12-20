@@ -1187,8 +1187,8 @@ export class DAGPipelineRunner {
             onUpdate?.(pipeline);
           }
           const skillFolderPath = taskSkills.staged.size ? taskSkills.folder : undefined;
-          if (workerCli === 'pi') piDir = preparePiAgentDir(model, { mcpConfigPath, home: process.env.HOME, customProvider: this.bridge.router.customProvider(model.provider) });
-          if (workerCli === 'maki') makiDir = prepareMakiAgentDir(model, { mcpConfigPath, skillFolderPath, home: process.env.HOME, customProvider: this.bridge.router.customProvider(model.provider) });
+          if (workerCli === 'pi') piDir = preparePiAgentDir(model, { mcpConfigPath, home: process.env.HOME, customProvider: this.bridge.router.customProvider?.(model.provider) });
+          if (workerCli === 'maki') makiDir = prepareMakiAgentDir(model, { mcpConfigPath, skillFolderPath, home: process.env.HOME, customProvider: this.bridge.router.customProvider?.(model.provider) });
           result = await this.runWorkerOnce(task, pipeline, worktreeDir, model, taskSkills.prompt, memoryBlock, handoffNote, preamble, onUpdate, runToken, runId, buildCacheEnv, taskLog, ninerouterEnv, mcpConfigPath, {
             budget, defaultCli: activeDefaultCli, skillFolderPath,
             piAgentDir: piDir?.agentDir, piGatewayKey: piDir?.gatewayKey, makiDir,

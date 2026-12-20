@@ -20,10 +20,11 @@ with mock.patch.dict(os.environ, {"HOME": _tmp_home.name}):
 @pytest.fixture
 def poller(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    config = tmp_path / "santaclaude.json"
+    monkeypatch.delenv("SANTAWORK_HOME", raising=False)
+    config = tmp_path / "santawork.json"
     config.write_text("{}")
     monkeypatch.setattr(srv, "CONFIG_PATH", config)
-    state_dir = tmp_path / ".santaclaude"
+    state_dir = tmp_path / ".santawork"
     state_dir.mkdir()
     paths = [config, state_dir / "pool-fast-default.json", state_dir / "model-cooldowns.json"]
     for path in paths[1:]:
@@ -31,9 +32,11 @@ def poller(tmp_path, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(srv.time, "monotonic", lambda: clock[0])
     run = mock.Mock(return_value=mock.Mock(stdout="fast:\n  1. [a/test-model] ◀ next\n"))
-    probe = mock.Mock(return_value={"status": "ok", "latency_ms": 1})
+    mgr = mock.Mock()
+    mgr.handle_http.return_value = (200, {"status": "ok"})
     monkeypatch.setattr(srv.subprocess, "run", run)
-    monkeypatch.setattr(srv, "probe_service", probe)
+    monkeypatch.setattr(srv.svc_common, "central_role_info", lambda: {"storage_role": "local"})
+    monkeypatch.setattr(srv.svc_common, "get_central_manager", lambda: mgr)
 
     def drive(count, after_tick=lambda tick: None):
         class StopPoller(Exception):
@@ -53,12 +56,13 @@ def poller(tmp_path, monkeypatch):
         monkeypatch.setattr(srv.time, "sleep", sleep)
         with pytest.raises(StopPoller):
             srv._background_services_poller()
-        assert probe.call_count == count * 3
-        assert {call.args[0] for call in probe.call_args_list} == {
-            "http://127.0.0.1:19631/health",
-            "http://127.0.0.1:19753/health",
-            "http://127.0.0.1:19642/healthz",
+        assert mgr.handle_http.call_count == count * 3
+        assert {(call.args[0], call.args[2]) for call in mgr.handle_http.call_args_list} == {
+            ("code-index", "/health"),
+            ("skill-resolver", "/health"),
+            ("worker-memory", "/healthz"),
         }
+        assert all(srv._cached_services[k]["status"] == "online" for k in ("code_index", "skill_resolver", "worker_memory"))
         assert all(call.kwargs["timeout"] == 5 for call in run.call_args_list)
 
     return drive, run, paths

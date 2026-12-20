@@ -44,7 +44,8 @@ def populate(server, home: Path, rows: int = 120_000, sessions: int = 60) -> Non
         subs.mkdir(parents=True)
         (subs / "agent-agent001.jsonl").write_text(json.dumps({"message": {"model": "fixture-model"}}) + "\n")
         registry[sid] = {"session_id": sid, "title": f"Fixture {i}", "status": "idle"}
-    state = home / ".santaclaude"
+    state = home / ".santawork"
+    state.mkdir(parents=True, exist_ok=True)
     (state / "chats.json").write_text(json.dumps({"sessions": registry}))
     pipelines = state / "pipelines"
     pipelines.mkdir()

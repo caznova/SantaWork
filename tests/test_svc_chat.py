@@ -30,7 +30,7 @@ def setup_test_env(tmp_path, monkeypatch):
     test_home = tmp_path / "home"
     claude_projects = test_home / ".claude" / "projects"
     projects_dir = test_home / "projects"
-    state_dir = test_home / ".santaclaude" / "chat"
+    state_dir = test_home / ".santawork" / "chat"
     plans_dir = test_home / "work" / "demoapp-work" / "plans"
     record_dir = tmp_path / "records"
 
@@ -62,6 +62,12 @@ for i, arg in enumerate(sys.argv):
         break
 
 if session_id:
+    maki_dir = os.environ.get("TEST_MAKI_SESSIONS")
+    if maki_dir:
+        os.makedirs(maki_dir, exist_ok=True)
+        link = os.path.join(maki_dir, f"{{session_id}}.jsonl")
+        if not (os.path.islink(link) or os.path.exists(link)):
+            os.symlink(os.path.join(os.environ["TEST_CLAUDE_PROJECTS"], "test_proj", f"{{session_id}}.jsonl"), link)
     sys.stdout.write(json.dumps({{"type": "system", "subtype": "init", "session_id": session_id}}) + "\\n")
     sys.stdout.flush()
 
@@ -142,6 +148,8 @@ while True:
     if record_dir:
         with open(os.path.join(record_dir, f"replayed_{{turn_idx}}"), "w") as f:
             f.write("1")
+    sys.stdout.write(json.dumps({{"type": "stream_event", "event": {{"type": "message_start"}}}}) + "\\n")
+    sys.stdout.flush()
 
     if "__MID_TURN_STEER__" in line:
         # CLI 2.1.301: queued attachment, replay at tool boundary, ONE result.
@@ -240,9 +248,10 @@ while True:
     fake_bin.chmod(st.st_mode | stat.S_IEXEC)
 
     monkeypatch.setenv("HOME", str(test_home))
+    monkeypatch.delenv("SANTAWORK_HOME", raising=False)
     monkeypatch.delenv("SANTACLAUDE_PLANS_DIR", raising=False)
-    config = tmp_path / "santaclaude.json"
-    config.write_text(json.dumps({"engine_policy": {"default_cli": "claude"}}))
+    config = tmp_path / "santawork.json"
+    config.write_text(json.dumps({"engine_policy": {"default_cli": "maki"}}))
     monkeypatch.setattr(svc_chat, "CONFIG_PATH", config)
     monkeypatch.setattr(svc_chat, "CHAT_HIDDEN_MODELS_PATH", tmp_path / "hidden.json")
     monkeypatch.setattr(svc_chat, "PI_SESSIONS", tmp_path / "pi_sessions")
@@ -253,13 +262,15 @@ while True:
     monkeypatch.setattr(svc_chat, "CLAUDE_PROJECTS", claude_projects)
     monkeypatch.setattr(svc_chat, "PROJECTS_DIR", projects_dir)
     monkeypatch.setattr(svc_chat, "STATE_DIR", state_dir)
-    monkeypatch.setattr(svc_chat, "CLAUDE_BIN", str(fake_bin))
+    maki_sessions = state_dir / "maki-state" / "maki" / "sessions"
+    maki_sessions.mkdir(parents=True)
+    monkeypatch.setenv("TEST_MAKI_SESSIONS", str(maki_sessions))
+    monkeypatch.setattr(svc_chat, "MAKI_BIN", str(fake_bin))
     monkeypatch.setattr(svc_chat, "BOSS_MODE", True)
     monkeypatch.setenv("FAKE_RECORD_DIR", str(record_dir))
     monkeypatch.setenv("TEST_CLAUDE_PROJECTS", str(claude_projects))
 
     svc_chat._reset_memory_state()
-    svc_chat._reset_models_cache()
 
     yield {
         "home": test_home,
@@ -272,7 +283,6 @@ while True:
     }
 
     svc_chat._reset_memory_state()
-    svc_chat._reset_models_cache()
 
 
 @pytest.fixture
@@ -337,8 +347,18 @@ for line in sys.stdin:
 def test_pi_rpc_interactive(fake_pi, setup_test_env):
     cwd = str(setup_test_env['projects_dir'])
     svc_chat.PI_AGENT_DIR.mkdir()
-    (svc_chat.PI_AGENT_DIR / 'models.json').write_text('{"providers":{"9router":{}}}')
-    status, res = svc_chat.handle_post_send(dict(cwd=cwd, prompt='interactive', model='cc/test', effort='high', attachments=[_attachment()]))
+    svc_chat.CONFIG_PATH.write_text(json.dumps({
+        'engine_policy': {'default_cli': 'pi'},
+        'custom_providers': [{
+            'id': 'gw',
+            'name': 'GW',
+            'enabled': True,
+            'base_url': 'http://127.0.0.1:20128',
+            'api_format': 'anthropic-messages',
+            'models': ['cc/test'],
+        }],
+    }))
+    status, res = svc_chat.handle_post_send(dict(cwd=cwd, prompt='interactive', model='gw/cc/test', effort='high', attachments=[_attachment()]))
     assert status == 200 and res['cli'] == 'pi'
     sid = res['session_id']; query = {'session_id': [sid]}
     try:
@@ -354,11 +374,11 @@ def test_pi_rpc_interactive(fake_pi, setup_test_env):
         argv = json.loads((fake_pi / 'pi-argv').read_text())
         assert argv == ['--mode', 'rpc', '--session-id', sid, '--session-dir', str(svc_chat.PI_SESSIONS / svc_chat._pi_encoded_cwd(cwd)),
                         '--no-mcp', '-e', str(svc_chat.PI_MOD_EXT), '--skill', str(svc_chat.PI_MOD_SKILLS),
-                        '--thinking', 'high', '--provider', '9router', '--model', 'cc/test',
+                        '--thinking', 'high', '--model', 'gw/cc/test',
                         '--append-system-prompt', svc_chat.boss_policy(False, cwd, harness='pi')]
         assert '--no-context-files' not in argv
         pi_env = json.loads((fake_pi / 'pi-env.json').read_text())
-        assert pi_env == {'SANTA_DASHBOARD_CHAT': '1', 'SANTA_NO_SPAWN_DAEMONS': '1'}
+        assert pi_env['SANTA_DASHBOARD_CHAT'] == '1' and pi_env['SANTA_NO_SPAWN_DAEMONS'] == '1'
         tail = svc_chat.handle_get('tail', query)[1]
         assert tail['inputs_acked'] == 1 and tail['live']['blocks'] == [
             dict(type='thinking', text='hmm'), dict(type='text', text='hello'),
@@ -411,13 +431,13 @@ def test_pi_selection_and_fallback(fake_pi, monkeypatch):
     pi_bin = svc_chat.PI_BIN
     monkeypatch.setattr(svc_chat, 'PI_BIN', None)
     overview = svc_chat.handle_get('overview', {})[1]
-    assert not overview['pi_found'] and overview['default_cli'] == 'pi' and overview['effective_cli'] == 'claude'
+    assert not overview['pi_found'] and overview['default_cli'] == 'pi' and overview['effective_cli'] == 'maki'
     assert svc_chat.handle_post_send({'prompt':'again', 'session_id':pi_sid}) == (500, {'status':'error', 'message':'the pi binary cannot be found'})
     res = svc_chat.handle_post_send({'prompt':'fallback'})[1]
-    assert res['cli'] == 'claude' and not _wait_idle(res['session_id'])['busy']
+    assert res['cli'] == 'maki' and not _wait_idle(res['session_id'])['busy']
     registry = svc_chat._load_registry(); del registry[res['session_id']]['cli']; svc_chat._save_registry(registry)
     monkeypatch.setattr(svc_chat, 'PI_BIN', pi_bin)
-    assert svc_chat.handle_post_send({'prompt':'again','session_id':res['session_id']})[1]['cli'] == 'claude'
+    assert svc_chat.handle_post_send({'prompt':'again','session_id':res['session_id']})[1]['cli'] == 'pi'  # cli-less registry row -> configured default
     assert not _wait_idle(res['session_id'])['busy']
 
 
@@ -836,10 +856,7 @@ def test_5_send_new_chat(setup_test_env, monkeypatch):
     # Argv checks
     assert "--input-format" in argv
     assert argv[argv.index("--input-format") + 1] == "stream-json"
-    assert "--replay-user-messages" in argv
-    assert "--permission-mode" in argv
-    idx = argv.index("--permission-mode")
-    assert argv[idx + 1] == "bypassPermissions"
+    assert "--yolo" in argv and "--permission-mode" not in argv
     assert "--session-id" in argv
     assert argv[argv.index("--session-id") + 1] == sid
     assert "--disallowedTools" not in argv
@@ -1024,14 +1041,14 @@ def test_8_stderr_and_exit_code(setup_test_env):
     assert "simulated failure in fake claude" in tail_res["error"]
 
 
-def test_9_claude_bin_none(setup_test_env, monkeypatch):
-    """9. CLAUDE_BIN None -> overview claude_found false and send -> 500."""
+def test_9_maki_bin_none(setup_test_env, monkeypatch):
+    """9. MAKI_BIN None -> overview maki_found false and send -> 500."""
     env = setup_test_env
-    monkeypatch.setattr(svc_chat, "CLAUDE_BIN", None)
+    monkeypatch.setattr(svc_chat, "MAKI_BIN", None)
 
     code, ov = svc_chat.handle_get("overview", {})
     assert code == 200
-    assert ov["claude_found"] is False
+    assert ov["maki_found"] is False
 
     work_dir = env["projects_dir"] / "Proj"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -1039,7 +1056,7 @@ def test_9_claude_bin_none(setup_test_env, monkeypatch):
     code, res = svc_chat.handle_post("send", {"prompt": "hi", "cwd": str(work_dir)})
     assert code == 500
     assert res["status"] == "error"
-    assert "claude binary cannot be found" in res["message"]
+    assert "maki binary cannot be found" in res["message"]
 
 
 def test_10_live_blocks_and_stream_events(setup_test_env):
@@ -1200,7 +1217,7 @@ def test_13_server_dispatch_integration(setup_test_env):
     code, res = server.svc_dispatch("GET", "/api/svc/chat/overview", {})
     assert code == 200
     assert "permission_modes" in res
-    assert res["claude_found"] is True
+    assert res["maki_found"] is True
 
     code, res_unknown = server.svc_dispatch("GET", "/api/svc/chat/unknown_sub", {})
     assert code == 404
@@ -1529,7 +1546,7 @@ def test_defect1_child_env_sanitization(setup_test_env, monkeypatch, caplog):
     assert "CLAUDE_AGENT_SDK_VERSION" not in child_env_data
     assert "CLAUDE_PREVIEW_CLASSIFIER_FLOOR" not in child_env_data
     assert "CLAUDE_CODE_ENTRYPOINT" not in child_env_data
-    assert "CLAUDE_CODE_SESSION_ID" not in child_env_data
+    assert child_env_data["CLAUDE_CODE_SESSION_ID"] == sid  # the chat's own id; the host's never leaks
     assert "SANTA_SWARM" not in child_env_data
 
     # A CLAUDE_CODE_* key defined in settings env is kept
@@ -1717,14 +1734,14 @@ def test_defect3_send_busy_preserves_registry_and_omitted_permission_mode(setup_
     assert reg2[sid]["model"] == "new-model-v2"
 
 
-def test_defect4_claude_bin_missing_and_popen_fail_no_phantom_chat(setup_test_env, monkeypatch):
-    """Defect 4: When CLAUDE_BIN is missing or Popen raises, 500 does NOT leave a phantom chat in registry."""
+def test_defect4_maki_bin_missing_and_popen_fail_no_phantom_chat(setup_test_env, monkeypatch):
+    """Defect 4: When MAKI_BIN is missing or Popen raises, 500 does NOT leave a phantom chat in registry."""
     env = setup_test_env
     work_dir = env["projects_dir"] / "FailProj"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. CLAUDE_BIN is None -> 500 and NOTHING is registered
-    monkeypatch.setattr(svc_chat, "CLAUDE_BIN", None)
+    # 1. MAKI_BIN is None -> 500 and NOTHING is registered
+    monkeypatch.setattr(svc_chat, "MAKI_BIN", None)
     code1, res1 = svc_chat.handle_post("send", {"prompt": "bin missing", "cwd": str(work_dir)})
     assert code1 == 500
     reg1 = svc_chat._load_registry()
@@ -1732,8 +1749,8 @@ def test_defect4_claude_bin_missing_and_popen_fail_no_phantom_chat(setup_test_en
     code, sessions1 = svc_chat.handle_get("sessions", {})
     assert sessions1["total"] == 0
 
-    # Restore CLAUDE_BIN
-    monkeypatch.setattr(svc_chat, "CLAUDE_BIN", str(env["fake_bin"]))
+    # Restore MAKI_BIN
+    monkeypatch.setattr(svc_chat, "MAKI_BIN", str(env["fake_bin"]))
 
     # 2. Popen raises OSError -> 500 and new chat is unregistered (not left in /sessions)
     def _fail_popen(*args, **kwargs):
@@ -1742,7 +1759,7 @@ def test_defect4_claude_bin_missing_and_popen_fail_no_phantom_chat(setup_test_en
     monkeypatch.setattr("subprocess.Popen", _fail_popen)
     code2, res2 = svc_chat.handle_post("send", {"prompt": "popen fail", "cwd": str(work_dir)})
     assert code2 == 500
-    assert "failed to spawn claude" in res2["message"]
+    assert "failed to spawn maki" in res2["message"]
 
     reg2 = svc_chat._load_registry()
     assert len(reg2) == 0, f"Expected new chat to be unregistered when Popen fails, found {len(reg2)}"
@@ -1848,171 +1865,35 @@ def test_filter_chat_models_reloads_hidden_file(tmp_path, monkeypatch):
     assert svc_chat.filter_chat_models(items) == items
 
 
-def test_14_models_catalog_cache_and_auth(setup_test_env, monkeypatch):
-    """14. /models: real gateway server — chat-only filter + sort, Bearer header,
-    TTL cache (cached true, no extra hit), refresh=1, TTL expiry refetch,
-    server down -> 200 + error + last good list kept, token never in responses."""
-    env = setup_test_env
-    srv, seen = _start_models_server(MODELS_PAYLOAD)
-    try:
-        port = srv.server_address[1]
-        _point_settings_at(env["home"], monkeypatch, port, with_v1=True)
-        svc_chat._reset_models_cache()
+def test_14_models_catalog_from_custom_providers(setup_test_env):
+    """14. /models: lists enabled custom_providers models, filters ignored/non-chat models, and fails closed on bad JSON."""
+    svc_chat.CONFIG_PATH.write_text(json.dumps({
+        "custom_providers": [
+            {
+                "id": "provz",
+                "name": "ProvZ",
+                "enabled": True,
+                "base_url": "https://provz.example/v1",
+                "models": ["zeta-model", "tts-1", "text-embedding-3-small", "alpha-9", "ignored-m"],
+                "ignored_models": ["ignored-m"],
+            },
+            {
+                "id": "disabledp",
+                "name": "Disabled",
+                "enabled": False,
+                "base_url": "https://disabled.example/v1",
+                "models": ["should-not-appear"],
+            },
+        ],
+    }))
+    code, res = svc_chat.handle_get("models", {})
+    assert code == 200 and res["error"] is None
+    assert [m["id"] for m in res["models"]] == ["provz/alpha-9", "provz/zeta-model"]
+    assert all(m["owned_by"] == "provz" for m in res["models"])
 
-        # First call: fetch, filter, sort
-        code, res = svc_chat.handle_get("models", {})
-        assert code == 200
-        assert res["error"] is None
-        assert res["cached"] is False
-        ids = [m["id"] for m in res["models"]]
-        assert ids == sorted(ids)
-        assert ids == ["alpha-9", "glm-5.3-flash", "zeta-model"]
-        by_id = {m["id"]: m for m in res["models"]}
-        assert by_id["zeta-model"]["owned_by"] == "org-z"
-        assert "owned_by" not in by_id["alpha-9"]
-        assert seen["hits"] == 1
-        assert seen["paths"] == ["/v1/models"]
-        assert seen["authorization"] == "Bearer tok-secret-abc"
-
-        # Second call inside the TTL: served from cache, no server hit
-        code, res2 = svc_chat.handle_get("models", {})
-        assert code == 200
-        assert res2["cached"] is True
-        assert res2["error"] is None
-        assert res2["models"] == res["models"]
-        assert res2["fetched_at"] == res["fetched_at"]
-        assert seen["hits"] == 1
-
-        # refresh=1 forces a refetch even inside the TTL
-        code, res3 = svc_chat.handle_get("models", {"refresh": ["1"]})
-        assert code == 200
-        assert res3["cached"] is False
-        assert res3["error"] is None
-        assert seen["hits"] == 2
-
-        # TTL expiry -> refetch (shrink the TTL instead of sleeping 120s;
-        # monkeypatch restores the original TTL after the test)
-        monkeypatch.setattr(svc_chat, "MODELS_TTL_S", 0)
-        code, res4 = svc_chat.handle_get("models", {})
-        assert code == 200
-        assert res4["cached"] is False
-        assert seen["hits"] == 3
-
-        # Server down -> 200 with error set and the last good list kept untouched
-        srv.shutdown()
-        srv.server_close()
-        good_models = res["models"]
-        good_ts = res4["fetched_at"]
-        code, res5 = svc_chat.handle_get("models", {"refresh": ["1"]})
-        assert code == 200
-        assert res5["error"]
-        assert "gateway" in res5["error"]
-        assert res5["models"] == good_models
-        assert res5["fetched_at"] == good_ts
-        code, res6 = svc_chat.handle_get("models", {})
-        assert code == 200
-        assert res6["models"] == good_models
-
-        # The token never appears in any response
-        blob = json.dumps([res, res2, res3, res4, res5, res6])
-        assert "tok-secret-abc" not in blob
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-
-def test_15_models_base_url_normalisation_and_errors(setup_test_env, monkeypatch):
-    """15. /models: base URL with and without trailing /v1 both request /v1/models;
-    bad JSON / non-200 / missing settings / no env block -> 200 with short error."""
-    env = setup_test_env
-
-    for with_v1 in (True, False):
-        payload = json.dumps({"data": [{"id": "m-one"}, {"id": "m-two"}]})
-        srv, seen = _start_models_server(payload)
-        try:
-            _point_settings_at(env["home"], monkeypatch, srv.server_address[1], with_v1=with_v1)
-            svc_chat._reset_models_cache()
-            code, res = svc_chat.handle_get("models", {"refresh": ["1"]})
-            assert code == 200
-            assert res["error"] is None, f"with_v1={with_v1}: {res['error']}"
-            assert [m["id"] for m in res["models"]] == ["m-one", "m-two"]
-            assert seen["paths"] == ["/v1/models"], f"with_v1={with_v1}"
-        finally:
-            srv.shutdown()
-            srv.server_close()
-
-    # Bad JSON payload
-    srv, seen = _start_models_server("this is not json{")
-    try:
-        _point_settings_at(env["home"], monkeypatch, srv.server_address[1])
-        svc_chat._reset_models_cache()
-        code, res = svc_chat.handle_get("models", {"refresh": ["1"]})
-        assert code == 200
-        assert res["models"] == []
-        assert "JSON" in res["error"]
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-    # Non-200 upstream
-    srv, seen = _start_models_server("{}", status=503)
-    try:
-        _point_settings_at(env["home"], monkeypatch, srv.server_address[1])
-        svc_chat._reset_models_cache()
-        code, res = svc_chat.handle_get("models", {"refresh": ["1"]})
-        assert code == 200
-        assert res["models"] == []
-        assert "503" in res["error"]
-    finally:
-        srv.shutdown()
-        srv.server_close()
-
-    # Missing settings file / settings without env block
-    monkeypatch.setattr(svc_chat, "CLAUDE_SETTINGS", env["home"] / "nope.json")
-    svc_chat._reset_models_cache()
-    code, res = svc_chat.handle_get("models", {"refresh": ["1"]})
-    assert code == 200
-    assert res["models"] == []
-    assert res["error"]
-
-    bad_settings = env["home"] / "bad.json"
-    bad_settings.write_text(json.dumps({"other": {}}), encoding="utf-8")
-    monkeypatch.setattr(svc_chat, "CLAUDE_SETTINGS", bad_settings)
-    code, res = svc_chat.handle_get("models", {"refresh": ["1"]})
-    assert code == 200
-    assert "env" in res["error"]
-
-
-def test_16_models_single_flight(setup_test_env, monkeypatch):
-    """16. /models: concurrent refreshes do not stampede — one thread fetches,
-    the others get the current cache without extra server hits."""
-    env = setup_test_env
-    srv, seen = _start_models_server(MODELS_PAYLOAD, delay=0.4)
-    try:
-        _point_settings_at(env["home"], monkeypatch, srv.server_address[1])
-        svc_chat._reset_models_cache()
-
-        results: list[tuple[int, dict]] = []
-        barrier = threading.Barrier(5)
-
-        def _caller():
-            barrier.wait()
-            results.append(svc_chat.handle_get("models", {"refresh": ["1"]}))
-
-        threads = [threading.Thread(target=_caller) for _ in range(5)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=30)
-
-        assert len(results) == 5
-        assert all(code == 200 for code, _ in results)
-        assert seen["hits"] == 1, f"expected a single upstream fetch, got {seen['hits']}"
-        winner = next(r for _, r in results if r["cached"] is False and r["error"] is None)
-        assert [m["id"] for m in winner["models"]] == ["alpha-9", "glm-5.3-flash", "zeta-model"]
-    finally:
-        srv.shutdown()
-        srv.server_close()
+    svc_chat.CONFIG_PATH.write_text("{not-json")
+    code_err, res_err = svc_chat.handle_get("models", {})
+    assert code_err == 200 and res_err["models"] == [] and res_err["error"]
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -2043,12 +1924,6 @@ def test_chat_mcp_send_and_resume(setup_test_env, initial):
         expected = overrides.get("mcp", expected)
         assert not _wait_idle(sid)["busy"]
         argv = json.loads((setup_test_env["record_dir"] / "argv.json").read_text())
-        if expected:
-            assert "--strict-mcp-config" not in argv
-            assert "--mcp-config" not in argv
-        else:
-            start = argv.index("--strict-mcp-config")
-            assert argv[start:start + 3] == ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
         assert svc_chat._load_registry()[sid]["mcp"] is expected
         assert svc_chat.handle_get("sessions", {})[1]["sessions"][0]["mcp"] is expected
         assert svc_chat.handle_get("history", {"session_id": [sid]})[1]["mcp"] is expected
@@ -2100,22 +1975,15 @@ def test_chat_effort_send_and_resume(setup_test_env):
     sid = result["session_id"]
     for overrides, expected in [({}, "medium"), ({"effort": ""}, ""), ({}, "")]:
         assert not _wait_idle(sid)["busy"]
-        argv = json.loads((setup_test_env["record_dir"] / "argv.json").read_text())
         stored = svc_chat._load_registry()[sid]["effort"]
-        if stored:
-            assert argv[argv.index("--effort") + 1] == stored
-        else:
-            assert "--effort" not in argv
         assert svc_chat.handle_get("history", {"session_id": [sid]})[1]["effort"] == stored
         code, _ = svc_chat.handle_post("send", {"session_id": sid, "prompt": "next", **overrides})
         assert code == 200
         assert svc_chat._load_registry()[sid]["effort"] == expected
     assert not _wait_idle(sid)["busy"]
-    argv = json.loads((setup_test_env["record_dir"] / "argv.json").read_text())
-    assert "--effort" not in argv
 
 
-@pytest.mark.parametrize("cli", ["claude", "pi", "maki"])
+@pytest.mark.parametrize("cli", ["pi", "maki"])
 def test_launch_policy_checks_watcher_each_time(cli, setup_test_env, monkeypatch):
     for available in (False, True, False):
         monkeypatch.setattr(svc_chat, "_watcher_ready", lambda: available)
@@ -2285,7 +2153,6 @@ def test_20_image_payload_and_saved_paths(setup_test_env):
     argv, stdin = _records(setup_test_env)
     upload_dir = setup_test_env["state_dir"] / "uploads" / sid
     assert argv[argv.index("--input-format") + 1] == "stream-json"
-    assert argv[argv.index("--add-dir") + 1] == str(upload_dir)
     assert sorted(p.read_bytes() for p in upload_dir.iterdir()) == sorted([TINY_PNG, TINY_PNG, b"a,b\n1,2\n"])
     assert all(p.name.endswith(("tiny.png", "report.csv")) for p in upload_dir.iterdir())
     payload = json.loads(stdin)
@@ -2311,7 +2178,6 @@ def test_21_no_attachments_unchanged(setup_test_env):
     }
     assert stdin.endswith("\n")
     assert argv[argv.index("--input-format") + 1] == "stream-json"
-    assert "--replay-user-messages" in argv
     assert "--add-dir" not in argv
     assert not (setup_test_env["state_dir"] / "uploads").exists()
 
@@ -2449,7 +2315,7 @@ def test_26a_plans_dir_for(setup_test_env, monkeypatch):
     sc_dir = projects / "SantaClaude"
     demo_assets = projects / "DemoApp" / "Assets"
     wt_dir = projects / "SantaClaude" / ".worktrees" / "x"
-    outside = home / ".santaclaude" / "chat" / "no-project"
+    outside = home / ".santawork" / "chat" / "no-project"
     weird_dir = projects / "My Cool@App 2.0"
     for d in (sc_dir, demo_assets, wt_dir, outside, weird_dir):
         d.mkdir(parents=True, exist_ok=True)
@@ -2501,7 +2367,6 @@ def test_steer_a_plain_text_stream_json_and_flags(setup_test_env):
     argv, stdin_raw = _records(env)
     assert "--input-format" in argv
     assert argv[argv.index("--input-format") + 1] == "stream-json"
-    assert "--replay-user-messages" in argv
     lines = [line for line in stdin_raw.splitlines() if line.strip()]
     assert len(lines) == 1
     assert json.loads(lines[0]) == {
@@ -2972,10 +2837,7 @@ def test_window_followup_keeps_images_nonimage_add_dir_and_registry_config(setup
     upload_dir = env["state_dir"] / "uploads" / sid
     assert argv[argv.index("--resume") + 1] == sid
     assert argv[argv.index("--model") + 1] == "picked-m2"  # the queued /send's model choice
-    assert argv[argv.index("--effort") + 1] == "high"
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
-    assert "--strict-mcp-config" not in argv  # mcp True kept from the registry
-    assert argv[argv.index("--add-dir") + 1] == str(upload_dir)
     reg = svc_chat._load_registry()[sid]
     assert (reg["model"], reg["effort"], reg["mcp"], reg["permission_mode"]) == \
         ("picked-m2", "high", True, "acceptEdits")
@@ -3231,18 +3093,18 @@ for line in sys.stdin:
     return record
 
 
-def _install_interrupt_claude(tmp_path, setup_test_env, monkeypatch, *, order="ack_first", error_ack=False):
-    """Fake claude stream-json binary supporting control_request(interrupt) + multi-turn reuse."""
+def _install_interrupt_maki(tmp_path, setup_test_env, monkeypatch, *, order="ack_first", error_ack=False):
+    """Fake maki stream-json binary supporting control_request(interrupt) + multi-turn reuse."""
     record = setup_test_env["record_dir"]
-    projects_dir = setup_test_env["claude_projects"]
-    exe = tmp_path / "fake-claude-interrupt"
+    projects_dir = setup_test_env["state_dir"] / "maki-state" / "maki" / "sessions"
+    exe = tmp_path / "fake-maki-interrupt"
     exe.write_text(f'''#!{sys.executable}
 import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 sid = args[args.index('--session-id') + 1] if '--session-id' in args else args[args.index('--resume') + 1]
 record = Path({str(record)!r})
-proj_dir = Path({str(projects_dir)!r}) / "interrupt-proj"
+proj_dir = Path({str(projects_dir)!r})
 proj_dir.mkdir(parents=True, exist_ok=True)
 transcript = proj_dir / f"{{sid}}.jsonl"
 pid = os.getpid()
@@ -3261,7 +3123,7 @@ in_flight = False
 turn_idx = 0
 for line in sys.stdin:
     req = json.loads(line)
-    with (record / 'claude-events.jsonl').open('a') as f:
+    with (record / 'maki-events.jsonl').open('a') as f:
         print(json.dumps(dict(pid=pid, req=req)), file=f)
     rtype = req.get('type')
     if rtype == 'user':
@@ -3272,6 +3134,7 @@ for line in sys.stdin:
         emit({{"type": "user", "message": req['message'], "session_id": sid, "isReplay": True}})
         if text.startswith('hold'):
             in_flight = True
+            emit({{"type": "stream_event", "event": {{"type": "message_start"}}}})
             emit({{"type": "stream_event", "event": {{"type": "content_block_start", "index": 0, "content_block": {{"type": "text", "text": ""}}}}}})
             emit({{"type": "stream_event", "event": {{"type": "content_block_delta", "index": 0, "delta": {{"type": "text_delta", "text": "thinking..."}}}}}})
         else:
@@ -3298,8 +3161,8 @@ for line in sys.stdin:
                 in_flight = False
 ''')
     exe.chmod(0o755)
-    monkeypatch.setattr(svc_chat, "CLAUDE_BIN", str(exe))
-    svc_chat.CONFIG_PATH.write_text('{"engine_policy":{"default_cli":"claude"}}')
+    monkeypatch.setattr(svc_chat, "MAKI_BIN", str(exe))
+    svc_chat.CONFIG_PATH.write_text('{"engine_policy":{"default_cli":"maki"}}')
     return record
 
 
@@ -3447,13 +3310,13 @@ def test_pi_interrupt_unexpected_exit_rolls_over_to_followup(tmp_path, setup_tes
 
 
 @pytest.mark.parametrize("order", ["ack_first", "result_first"])
-def test_claude_interrupt_steer_reuses_process(tmp_path, setup_test_env, monkeypatch, order):
-    record = _install_interrupt_claude(tmp_path, setup_test_env, monkeypatch, order=order)
+def test_maki_interrupt_steer_reuses_process(tmp_path, setup_test_env, monkeypatch, order):
+    record = _install_interrupt_maki(tmp_path, setup_test_env, monkeypatch, order=order)
     sink = []
     monkeypatch.setattr(svc_chat, "_bus_sinks", (sink,))
     cwd = str(setup_test_env["projects_dir"])
-    status, res = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-claude"})
-    assert status == 200 and res["cli"] == "claude"
+    status, res = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-maki"})
+    assert status == 200 and res["cli"] == "maki"
     sid = res["session_id"]
     first_pid = _wait_acked(sid, 1)["input_pid"]
 
@@ -3465,7 +3328,7 @@ def test_claude_interrupt_steer_reuses_process(tmp_path, setup_test_env, monkeyp
     assert not done["busy"] and done["error"] is None and done["inputs_acked"] == 2
     assert done["interrupting"] is False
 
-    events = [json.loads(l) for l in (record / "claude-events.jsonl").read_text().splitlines()]
+    events = [json.loads(l) for l in (record / "maki-events.jsonl").read_text().splitlines()]
     assert len({e["pid"] for e in events}) == 1 and events[0]["pid"] == first_pid
     assert [e["req"]["type"] for e in events] == ["user", "control_request", "user"]
     assert events[1]["req"]["request"]["subtype"] == "interrupt"
@@ -3475,10 +3338,10 @@ def test_claude_interrupt_steer_reuses_process(tmp_path, setup_test_env, monkeyp
     assert len(bus_results) == 1 and bus_results[0]["is_error"] is False
 
 
-def test_claude_interrupt_steer_error_fallback(tmp_path, setup_test_env, monkeypatch):
-    record = _install_interrupt_claude(tmp_path, setup_test_env, monkeypatch, error_ack=True)
+def test_maki_interrupt_steer_error_fallback(tmp_path, setup_test_env, monkeypatch):
+    record = _install_interrupt_maki(tmp_path, setup_test_env, monkeypatch, error_ack=True)
     cwd = str(setup_test_env["projects_dir"])
-    sid = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-claude"})[1]["session_id"]
+    sid = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-maki"})[1]["session_id"]
     first_pid = _wait_acked(sid, 1)["input_pid"]
 
     code, steer = svc_chat.handle_post_steer({"session_id": sid, "prompt": "fallback-prompt", "interrupt": True})
@@ -3486,13 +3349,13 @@ def test_claude_interrupt_steer_error_fallback(tmp_path, setup_test_env, monkeyp
 
     done = _wait_idle(sid)
     assert not done["busy"] and done["error"] is None and done["inputs_acked"] == 2
-    events = [json.loads(l) for l in (record / "claude-events.jsonl").read_text().splitlines()]
+    events = [json.loads(l) for l in (record / "maki-events.jsonl").read_text().splitlines()]
     assert len({e["pid"] for e in events}) == 1 and events[0]["pid"] == first_pid
     assert [e["req"]["type"] for e in events] == ["user", "control_request", "user"]
 
 
-def test_claude_interrupt_steer_twice_same_process(tmp_path, setup_test_env, monkeypatch):
-    record = _install_interrupt_claude(tmp_path, setup_test_env, monkeypatch, order="ack_first")
+def test_maki_interrupt_steer_twice_same_process(tmp_path, setup_test_env, monkeypatch):
+    record = _install_interrupt_maki(tmp_path, setup_test_env, monkeypatch, order="ack_first")
     cwd = str(setup_test_env["projects_dir"])
     sid = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-1"})[1]["session_id"]
     first_pid = _wait_acked(sid, 1)["input_pid"]
@@ -3503,19 +3366,14 @@ def test_claude_interrupt_steer_twice_same_process(tmp_path, setup_test_env, mon
 
     done = _wait_idle(sid)
     assert not done["busy"] and done["error"] is None and done["inputs_acked"] == 3
-    events = [json.loads(l) for l in (record / "claude-events.jsonl").read_text().splitlines()]
+    events = [json.loads(l) for l in (record / "maki-events.jsonl").read_text().splitlines()]
     assert len({e["pid"] for e in events}) == 1 and events[0]["pid"] == first_pid
     assert [e["req"]["type"] for e in events] == ["user", "control_request", "user", "control_request", "user"]
 
 
-@pytest.mark.parametrize("cli", ["pi", "claude"])
-def test_bus_mail_never_hard_interrupts(tmp_path, setup_test_env, monkeypatch, cli):
-    if cli == "pi":
-        record = _install_interrupt_pi(tmp_path, setup_test_env, monkeypatch)
-        ev_file = record / "pi-events.jsonl"
-    else:
-        record = _install_interrupt_claude(tmp_path, setup_test_env, monkeypatch)
-        ev_file = record / "claude-events.jsonl"
+def test_bus_mail_never_hard_interrupts(tmp_path, setup_test_env, monkeypatch):
+    record = _install_interrupt_pi(tmp_path, setup_test_env, monkeypatch)
+    ev_file = record / "pi-events.jsonl"
     cwd = str(setup_test_env["projects_dir"])
     sid = svc_chat.handle_post_send({"cwd": cwd, "prompt": "hold-work"})[1]["session_id"]
     _wait_acked(sid, 1)
@@ -3528,10 +3386,7 @@ def test_bus_mail_never_hard_interrupts(tmp_path, setup_test_env, monkeypatch, c
     done = _wait_idle(sid)
     assert not done["busy"] and done["error"] is None and done["inputs_acked"] == 2
     events = [json.loads(l) for l in ev_file.read_text().splitlines()]
-    if cli == "pi":
-        assert [e["req"]["type"] for e in events] == ["prompt", "steer"]
-    else:
-        assert [e["req"]["type"] for e in events] == ["user", "user"]
+    assert [e["req"]["type"] for e in events] == ["prompt", "steer"]
 
 
 @pytest.fixture
@@ -3599,9 +3454,33 @@ for line in sys.stdin:
 ''')
     exe.chmod(0o755)
     monkeypatch.setattr(svc_chat, 'MAKI_BIN', str(exe))
-    svc_chat.CONFIG_PATH.write_text('{"engine_policy":{"default_cli":"maki"}}')
+    svc_chat.CONFIG_PATH.write_text(json.dumps({
+        'engine_policy': {'default_cli': 'maki'},
+        'custom_providers': [
+            {
+                'id': 'oai',
+                'name': 'OAI',
+                'enabled': True,
+                'base_url': 'http://127.0.0.1:20128/v1',
+                'api_format': 'openai-responses',
+                'models': ['gpt-6-astra[1m]'],
+            },
+            {
+                'id': 'anth',
+                'name': 'Anth',
+                'enabled': True,
+                'base_url': 'http://127.0.0.1:20128',
+                'api_format': 'anthropic-messages',
+                'models': ['glm-5.3-flash'],
+            },
+        ],
+    }))
+    (setup_test_env['home'] / '.santawork').mkdir(parents=True, exist_ok=True)
+    (setup_test_env['home'] / '.santawork' / 'provider-secrets.json').write_text(
+        json.dumps({'gateway_token': 'secret-maki-test'})
+    )
     settings = tmp_path / 'maki-settings.json'
-    settings.write_text(json.dumps({'env': {'ANTHROPIC_BASE_URL': 'http://127.0.0.1:20128/v1', 'ANTHROPIC_AUTH_TOKEN': 'secret-maki-test'}, 'mcpServers': {'sample': {'command': 'node', 'args': ['server.js']}}}))
+    settings.write_text(json.dumps({'mcpServers': {'sample': {'command': 'node', 'args': ['server.js']}}}))
     monkeypatch.setattr(svc_chat, 'CLAUDE_SETTINGS', settings)
     return setup_test_env['record_dir']
 
@@ -3619,11 +3498,9 @@ def test_maki_selection_and_fallback(fake_maki, monkeypatch):
     binary = svc_chat.MAKI_BIN
     monkeypatch.setattr(svc_chat, 'MAKI_BIN', None)
     overview = svc_chat.handle_get('overview', {})[1]
-    assert not overview['maki_found'] and overview['default_cli'] == 'maki' and overview['effective_cli'] == 'claude'
+    assert not overview['maki_found'] and overview['default_cli'] == 'maki' and overview['effective_cli'] == 'maki'
     assert svc_chat.handle_post_send({'session_id': sid, 'prompt': 'again'}) == (500, {'status': 'error', 'message': 'the maki binary cannot be found'})
-    fallback = svc_chat.handle_post_send({'prompt': 'fallback'})[1]
-    assert fallback['cli'] == 'claude'
-    _wait_idle(fallback['session_id'])
+    assert svc_chat.handle_post_send({'prompt': 'fallback'}) == (500, {'status': 'error', 'message': 'the maki binary cannot be found'})
     monkeypatch.setattr(svc_chat, 'MAKI_BIN', binary)
     svc_chat.CONFIG_PATH.write_text('{"engine_policy":{"default_cli":"claude"}}')
     assert svc_chat.handle_post_send({'session_id': sid, 'prompt': 'again'})[1]['cli'] == 'maki'
@@ -3631,14 +3508,14 @@ def test_maki_selection_and_fallback(fake_maki, monkeypatch):
 
 
 def test_maki_config_codecs_mcp_and_secret_hygiene(fake_maki):
-    res = svc_chat.handle_post_send({'prompt': 'hello', 'model': 'gpt-6-astra[1m]', 'effort': 'high', 'mcp': True})[1]
+    res = svc_chat.handle_post_send({'prompt': 'hello', 'model': 'oai/gpt-6-astra[1m]', 'effort': 'high', 'mcp': True})[1]
     sid = res['session_id']; _wait_idle(sid)
     start = _maki_records(fake_maki, 'maki-starts')[0]
     env = start['env']; cfg = Path(env['XDG_CONFIG_HOME']); maki = cfg / 'maki'
     init = (maki / 'init.lua').read_text()
     assert 'codec = "openai-responses"' in init and 'context_window = 1000000' in init
     assert 'always_thinking = "high"' in init and 'always_yolo = true' in init
-    assert 'http://127.0.0.1:20128/v1' in (maki / 'providers.toml').read_text()
+    assert f'{svc_chat.DASHBOARD_URL}/api/provider-gateway/oai/v1' in (maki / 'providers.toml').read_text()
     assert env['SANTA_MAKI_GATEWAY_KEY'] == 'secret-maki-test'
     for action in ('run', 'status'):
         folder = maki / 'skills' / ('santa-' + action)
@@ -3653,11 +3530,11 @@ def test_maki_config_codecs_mcp_and_secret_hygiene(fake_maki):
     mcp = (maki / 'mcp.toml').read_text()
     assert '[mcp.sample]' in mcp and 'server.js' in mcp
     assert all(b'secret-maki-test' not in p.read_bytes() for p in cfg.rglob('*') if p.is_file())
-    assert svc_chat.handle_post_send({'session_id': sid, 'prompt': 'again', 'model': 'glm/glm-5.3-flash', 'mcp': False})[0] == 200
+    assert svc_chat.handle_post_send({'session_id': sid, 'prompt': 'again', 'model': 'anth/glm-5.3-flash', 'mcp': False})[0] == 200
     _wait_idle(sid)
     init = (maki / 'init.lua').read_text()
     assert 'codec = "anthropic"' in init and 'context_window = 200000' in init
-    assert 'base_url = "http://127.0.0.1:20128"' in (maki / 'providers.toml').read_text()
+    assert f'base_url = "{svc_chat.DASHBOARD_URL}/api/provider-gateway/anth"' in (maki / 'providers.toml').read_text()
     assert not (maki / 'mcp.toml').exists()
     assert all(b'secret-maki-test' not in p.read_bytes() for p in cfg.rglob('*') if p.is_file())
     assert svc_chat.handle_post_delete({'session_id': sid})[0] == 200
@@ -3667,7 +3544,7 @@ def test_maki_config_codecs_mcp_and_secret_hygiene(fake_maki):
 def test_maki_interactive_queued_steer_and_history(fake_maki, setup_test_env, monkeypatch):
     sink = []; monkeypatch.setattr(svc_chat, '_bus_sinks', (sink,))
     cwd = str(setup_test_env['projects_dir'])
-    status, res = svc_chat.handle_post_send({'cwd': cwd, 'prompt': 'hold first', 'model': 'gpt-6-astra[1m]', 'attachments': [_attachment()]})
+    status, res = svc_chat.handle_post_send({'cwd': cwd, 'prompt': 'hold first', 'model': 'oai/gpt-6-astra[1m]', 'attachments': [_attachment()]})
     assert status == 200 and res['cli'] == 'maki'
     sid = res['session_id']; query = {'session_id': [sid]}
     try:
@@ -3677,7 +3554,7 @@ def test_maki_interactive_queued_steer_and_history(fake_maki, setup_test_env, mo
         argv = _maki_records(fake_maki, 'maki-starts')[0]['argv']
         assert '--replay-user-messages' not in argv and '--yolo' in argv
         assert argv[argv.index('--disallowed-tools') + 1] == 'Task,task,task_stop,task_message'
-        assert argv[argv.index('--model') + 1] == '9router/gpt-6-astra[1m]'
+        assert argv[argv.index('--model') + 1] == 'oai/gpt-6-astra[1m]'
         assert argv[argv.index('--session-id') + 1] == sid
         policy = argv[argv.index('--append-system-prompt') + 1]
         assert 'No watcher is available' in policy and 'END TURN' not in policy
@@ -3760,7 +3637,7 @@ def test_worker_mail_hint_follows_fallback_backend(fake_pi, fake_maki, setup_tes
 def test_maki_first_context_publication_and_recovery(setup_test_env, monkeypatch, failure):
     sid = str(uuid.uuid4())
     cwd = str(setup_test_env['projects_dir'])
-    marker = setup_test_env['home'] / '.santaclaude' / 'sessions' / (hashlib.sha256(f'first-turn\0maki\0{sid}'.encode()).hexdigest() + '.seen')
+    marker = setup_test_env['home'] / '.santawork' / 'sessions' / (hashlib.sha256(f'first-turn\0maki\0{sid}'.encode()).hexdigest() + '.seen')
     monkeypatch.setattr(svc_chat, 'MAKI_PROMPT_ENRICH', True)
     monkeypatch.setenv('SANTA_STUDIO_HOST', '127.0.0.1')
     monkeypatch.setenv('SANTA_WORKER_MEMORY_PORT', '1')
@@ -3841,7 +3718,7 @@ def test_maki_spawn_failure_never_consumes_first_context(fake_maki, setup_test_e
     sid = str(uuid.uuid4())
     body = {'cwd': str(setup_test_env['projects_dir']), 'prompt': 'hello'}
     bus = {'session_id': sid, 'token': 'startup'}
-    marker = setup_test_env['home'] / '.santaclaude' / 'sessions' / (hashlib.sha256(f'first-turn\0maki\0{sid}'.encode()).hexdigest() + '.seen')
+    marker = setup_test_env['home'] / '.santawork' / 'sessions' / (hashlib.sha256(f'first-turn\0maki\0{sid}'.encode()).hexdigest() + '.seen')
     with mock.patch.object(svc_chat, '_popen_turn', side_effect=OSError('offline')):
         assert svc_chat.handle_post_send(body, _bus=bus)[0] == 500
     assert not marker.exists()
@@ -3895,7 +3772,7 @@ console.log(JSON.stringify({hookSpecificOutput:{hookEventName:'UserPromptSubmit'
     monkeypatch.setattr(svc_chat, 'SANTA_CLI', cli)
     monkeypatch.setattr(svc_chat, 'MAKI_PROMPT_ENRICH', True)
     home = setup_test_env['home']
-    slot = home / '.santaclaude/agent-bus/deliver/old.json'
+    slot = home / '.santawork/agent-bus/deliver/old.json'
     slot.parent.mkdir(parents=True, exist_ok=True)
     slot.write_text(json.dumps(dict(v=1, session_id='old', items=[dict(id='1', text='untouched')])))
     with svc_chat._enrich_maki_prompt('hello', [], session_id='old', cwd=str(tmp_path)) as frame:
@@ -3913,11 +3790,11 @@ def test_maki_prompt_enrichment_rejects_stdout_noise(monkeypatch, tmp_path):
         assert frame == svc_chat._build_user_stdin_bytes('hello', [])
 
 
-@pytest.mark.parametrize('cli', ['claude', 'pi', 'maki'])
+@pytest.mark.parametrize('cli', ['pi', 'maki'])
 def test_boss_bypass_keeps_plan_mode(setup_test_env, cli):
     home = setup_test_env['home']
-    (home / '.santaclaude').mkdir(exist_ok=True)
-    (home / '.santaclaude' / 'boss-mode-off').touch()
+    (home / '.santawork').mkdir(exist_ok=True)
+    (home / '.santawork' / 'boss-mode-off').touch()
     def command(mode):
         return svc_chat._turn_cmd(cli, cli=cli, perm_mode=mode, add_dirs=[], mcp=False, effort='', model='',
                                   no_project=False, cwd=str(home), session_id='abc', is_new=True)
@@ -3936,7 +3813,7 @@ def test_maki_prompt_enrichment_code_index_skill_memory_and_ui_strip(fake_maki, 
     monkeypatch.setattr(svc_chat, 'MAKI_PROMPT_ENRICH', True, raising=False)
     monkeypatch.delenv('SANTA_WORKER_MEMORY_TOKEN', raising=False)
     token = 'isolated-worker-memory-secret'
-    token_file = setup_test_env['home'] / '.santaclaude' / 'worker-memory-token'
+    token_file = svc_chat.svc_common.santawork_home() / 'worker-memory.token'
     token_file.parent.mkdir(parents=True, exist_ok=True)
     token_file.write_text(token)
     cli = tmp_path / 'enrich.js'
@@ -4109,3 +3986,80 @@ def test_tail_pending_inputs_queued_followup_cleared_by_stop(setup_test_env):
         (env["record_dir"] / "hold_exit").unlink(missing_ok=True)
     done = _wait_idle_long(sid)
     assert done["pending_inputs"] == [] and done["dropped_inputs"] == 2
+
+
+def test_maki_openai_completions_codec_and_central_routing(setup_test_env, monkeypatch):
+    home = setup_test_env["home"]
+    cfg_path = svc_chat.CONFIG_PATH
+    cfg_path.write_text(json.dumps({
+        "custom_providers": [{
+            "id": "openrouter",
+            "enabled": True,
+            "base_url": "https://openrouter.example/v1",
+            "api_format": "openai-completions",
+            "models": ["qwen/qwen3-coder"],
+        }],
+    }))
+    secrets_dir = svc_chat.svc_common.santawork_home()
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    (secrets_dir / "provider-secrets.json").write_text(json.dumps({"openrouter": {"api_key": "sk-or-test"}}))
+    (secrets_dir / "worker-memory.token").write_text("canonical-wm-token\n")
+    monkeypatch.delenv("SANTA_STUDIO_HOST", raising=False)
+    monkeypatch.delenv("SANTA_WORKER_MEMORY_TOKEN", raising=False)
+    monkeypatch.setenv("SANTAWORK_SERVER_URL", "http://192.0.2.10:19898")
+
+    model_id, env = svc_chat._prepare_maki_chat_env(
+        session_id="11111111-2222-3333-4444-555555555555",
+        model="openrouter/qwen/qwen3-coder",
+        effort="medium",
+        mcp=False,
+        perm_mode="plan",
+    )
+    assert model_id == "openrouter/qwen/qwen3-coder"
+    assert "SANTA_STUDIO_HOST" not in env
+    assert env.get("SANTA_WORKER_MEMORY_TOKEN") == "canonical-wm-token"
+    maki_dir = Path(env["XDG_CONFIG_HOME"]) / "maki"
+    init_lua = (maki_dir / "init.lua").read_text(encoding="utf-8")
+    plugin_toml = (maki_dir / "plugin.toml").read_text(encoding="utf-8")
+    assert 'codec = "openai"' in init_lua
+    assert 'codec = "openai-chat"' not in init_lua
+    assert '"192.0.2.10:19898"' in init_lua
+    assert '"192.0.2.10:19898"' in plugin_toml
+
+
+def test_legacy_claude_session_reads_old_transcript_and_migrates_to_maki(fake_maki, setup_test_env):
+    sid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    cwd = str(setup_test_env["projects_dir"])
+    legacy_dir = setup_test_env["claude_projects"] / "-legacy-proj"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_file = legacy_dir / f"{sid}.jsonl"
+    legacy_file.write_text(
+        json.dumps({"type": "user", "message": {"role": "user", "content": "old claude prompt"}}) + "\n"
+        + json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "old claude reply"}]}}) + "\n",
+        encoding="utf-8",
+    )
+    svc_chat._save_registry({
+        sid: {
+            "session_id": sid,
+            "cwd": cwd,
+            "cli": "claude",
+            "title": "Legacy Claude Chat",
+            "created_at": 1.0,
+            "updated_at": 1.0,
+        }
+    })
+    code_h, hist = svc_chat.handle_get("history", {"session_id": [sid]})
+    assert code_h == 200
+    assert any(
+        b.get("text") == "old claude reply"
+        for m in hist["messages"]
+        for b in m.get("blocks", [])
+    )
+
+    code_s, res = svc_chat.handle_post_send({"session_id": sid, "prompt": "new turn on maki"})
+    assert code_s == 200 and res["cli"] == "maki"
+    _wait_idle(sid)
+    starts = _maki_records(fake_maki, "maki-starts")
+    assert len(starts) == 1
+    assert "--session-id" in starts[0]["argv"] and "--resume" not in starts[0]["argv"]
+    assert svc_chat._load_registry()[sid]["cli"] == "maki"

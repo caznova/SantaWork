@@ -12,7 +12,7 @@ function fixture(t, providers = ['a', 'a']) {
   const home = path.join(dir, 'home'), root = path.join(dir, 'root'), bin = path.join(dir, 'bin');
   for (const p of [home, path.join(root, 'config'), bin]) fs.mkdirSync(p, { recursive: true });
   const rotation = ['first', 'second'].map((model, i) => ({ provider: providers[i], model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
   }));
   const env = cleanEnv({ HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude'), SANTACLAUDE_ROOT: root,
@@ -28,7 +28,7 @@ function fixture(t, providers = ['a', 'a']) {
     const r = spawnSync('git', args, { cwd: dir, env, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
   }
-  const stateFile = path.join(home, '.santaclaude/pipelines/pipe_reason.json');
+  const stateFile = path.join(home, '.santawork/pipelines/pipe_reason.json');
   const run = tasks => {
     const spec = path.join(dir, 'spec.json');
     fs.writeFileSync(spec, JSON.stringify({ name: 'reasons', mode: 'fast', tasks }));
@@ -42,7 +42,7 @@ for (const cause of ['auth', 'usage limit']) {
   test(`T5: relay attributes ${cause} in both handoff and live log`, t => {
     const f = fixture(t, ['a', 'muse']);
     const capture = path.join(f.dir, 'cause-prompt');
-    fs.writeFileSync(path.join(f.bin, 'claude'), `#!${process.execPath}
+    fs.writeFileSync(path.join(f.bin, 'maki'), `#!${process.execPath}
 console.log(${JSON.stringify(cause === 'auth' ? 'Not logged in · Please run /login' : 'Usage limit reached for 5 hour.')});
 process.exit(2);
 `, { mode: 0o755 });
@@ -64,9 +64,9 @@ for (const cause of ['exit', 'stalled']) {
   test(`T5: relay prompt and live log describe previous ${cause} attempt`, { timeout: 25000 }, t => {
     const f = fixture(t);
     const capture = path.join(f.dir, 'relay-prompt');
-    fs.writeFileSync(path.join(f.bin, 'claude'), `#!${process.execPath}
+    fs.writeFileSync(path.join(f.bin, 'maki'), `#!${process.execPath}
 const fs = require('node:fs');
-const args = process.argv.slice(2), model = args[args.indexOf('--model') + 1];
+const args = process.argv.slice(2), model = (args[args.indexOf('--model') + 1] || '').replace(/^(?:a|9router)\\//, '');
 let prompt = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', d => { prompt += d; });
@@ -95,7 +95,7 @@ test('T4: RUNNER GONE includes a bounded runner log tail and each task log path'
   const f = fixture(t);
   const dead = spawnSync(process.execPath, ['-e', ''], { env: f.env });
   fs.mkdirSync(path.dirname(f.stateFile), { recursive: true });
-  const runs = path.join(f.home, '.santaclaude/runs');
+  const runs = path.join(f.home, '.santawork/runs');
   fs.mkdirSync(runs);
   const log = path.join(runs, 'pipe_reason.log');
   const rows = Array.from({ length: 50 }, (_, i) => `runner-${i}: ${'x'.repeat(120)}`);

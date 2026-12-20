@@ -1840,13 +1840,15 @@ def _task_cli(task: dict, default_cli: str) -> str:
     if task.get("type") == "script_only":
         return "script"
     provider = str(task.get("model") or "").partition("/")[0]
-    if provider in WORKER_CLIS:
+    if provider in ("agy", "muse", "claude", "codex") or provider in WORKER_CLIS:
         return provider
     path = Path(task.get("log_file") or "")
     if path.is_file():
         try:
             with path.open("rb") as stream:
                 head = stream.read(2048).decode("utf-8", "replace")
+            if re.search(r'"type"\s*:\s*"thread\.started"', head) or "🤖 codex " in head:
+                return "codex"
             if re.search(r'"type"\s*:\s*"session"', head) or "🤖 pi " in head:
                 return "pi"
             if re.search(r'"type"\s*:\s*"system"', head):
@@ -2379,7 +2381,7 @@ def parse_next_picks(out: str) -> dict[str, str | None]:
     section = None
     for line in out.splitlines():
         stripped = line.lstrip()
-        if stripped.startswith(("enabled:", "effort:", "jev:")):
+        if stripped.startswith(("enabled:", "effort:", "jev:", "decision model:")):
             continue
         head = re.split(r"[\s(:·—-]", stripped, maxsplit=1)[0]
         if line[:1].strip() and line.rstrip().endswith(":"):  # unindented header line starts a new section
@@ -3620,7 +3622,7 @@ is_same_origin = remote_access.is_same_origin
 ALLOWED_EDITORS = {"cursor": "Cursor", "code": "Visual Studio Code"}
 
 
-_ASSET_REF = re.compile(r'(\b(?:src|href)=")([\w./-]+\.(?:js|css|html))(")')
+_ASSET_REF = re.compile(r'(\b(?:src|href)=")([\w./-]+\.(?:js|css|html))(?:\?v=[^"]*)?(")')
 
 
 def versioned_html(page: Path) -> bytes:

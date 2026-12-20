@@ -32,6 +32,7 @@ class VectorStore:
                 "dim INTEGER NOT NULL, updated_at REAL NOT NULL)")
             self._con.commit()
         self._cache: dict = {}
+        self._gen: dict[str, int] = {}
 
     def collection_signature(self, collection: str) -> tuple[str, int] | None:
         with self._lock:
@@ -59,6 +60,7 @@ class VectorStore:
             self._con.commit()
 
     def _dirty(self, collection: str) -> None:
+        self._gen[collection] = self._gen.get(collection, 0) + 1
         entry = self._cache.get(collection)
         if entry is not None:
             entry["dirty"] = True
@@ -118,6 +120,30 @@ class VectorStore:
             self._con.commit()
             self._dirty(collection)
 
+    def replace_collection(self, collection: str, items: list[tuple[str, object, dict | None]],
+                           model_id: str | None = None, dim: int | None = None) -> None:
+        now = time.time()
+        rows = []
+        for item_id, vector, metadata in items or ():
+            vec = np.asarray(vector, dtype=np.float32).reshape(-1)
+            if not np.isfinite(vec).all():
+                continue
+            rows.append((collection, item_id, vec.tobytes(),
+                         json.dumps(metadata or {}, ensure_ascii=False), now))
+        with self._lock:
+            self._con.execute("DELETE FROM vectors WHERE collection=?", (collection,))
+            if rows:
+                self._con.executemany(
+                    "INSERT OR REPLACE INTO vectors (collection, item_id, vector, metadata_json, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?)", rows)
+            if model_id is not None and dim is not None:
+                self._con.execute(
+                    "INSERT OR REPLACE INTO vector_meta (collection, model_id, dim, updated_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (collection, str(model_id), int(dim), now))
+            self._con.commit()
+            self._dirty(collection)
+
     def count(self, collection: str) -> int:
         with self._lock:
             row = self._con.execute("SELECT COUNT(*) FROM vectors WHERE collection=?",
@@ -125,24 +151,41 @@ class VectorStore:
             return int(row[0])
 
     def _matrix(self, collection: str) -> dict:
-        entry = self._cache.get(collection)
-        if entry is not None and not entry["dirty"]:
-            return entry
         with self._lock:
+            cur_gen = self._gen.get(collection, 0)
+            entry = self._cache.get(collection)
+            if entry is not None and not entry["dirty"] and entry.get("gen") == cur_gen:
+                return entry
             rows = self._con.execute(
                 "SELECT item_id, vector, metadata_json FROM vectors WHERE collection=? ORDER BY item_id",
                 (collection,)).fetchall()
-        ids = [r[0] for r in rows]
-        metas = [json.loads(r[2] or "{}") for r in rows]
-        if rows:
-            mat = np.stack([np.frombuffer(r[1], dtype=np.float32) for r in rows]).astype(np.float32)
+        ids = []
+        metas = []
+        vecs = []
+        expected_dim = None
+        for item_id, blob, meta_raw in rows:
+            arr = np.frombuffer(blob, dtype=np.float32)
+            if arr.size == 0:
+                continue
+            if expected_dim is None:
+                expected_dim = arr.size
+            elif arr.size != expected_dim:
+                continue
+            ids.append(item_id)
+            metas.append(json.loads(meta_raw or "{}"))
+            vecs.append(arr)
+        if vecs:
+            mat = np.stack(vecs).astype(np.float32)
             norms = np.linalg.norm(mat, axis=1, keepdims=True)
             norms[norms == 0.0] = 1.0
             mat = mat / norms
         else:
             mat = np.zeros((0, 0), dtype=np.float32)
-        entry = {"ids": ids, "metas": metas, "mat": mat, "dirty": False}
-        self._cache[collection] = entry
+        with self._lock:
+            stale = self._gen.get(collection, 0) != cur_gen
+            entry = {"ids": ids, "metas": metas, "mat": mat, "dirty": stale, "gen": cur_gen}
+            if not stale or collection not in self._cache:
+                self._cache[collection] = entry
         return entry
 
     def search(self, collection: str, query_vec, limit: int = 10, filter_fn=None) -> list:

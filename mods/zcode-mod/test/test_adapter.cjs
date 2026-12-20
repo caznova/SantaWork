@@ -129,6 +129,7 @@ test('real Core lifecycle with disposable homes, compiled output, and loopback s
   t.after(()=>{server.closeAllConnections(); server.close();});
   const port = String(server.address().port), plans = path.join(home,'my plans');
   Object.assign(env,{SANTACLAUDE_ROOT:fixture,ZCODE_PROJECT_DIR:project,ZCODE_SESSION_ID:sid,
+    SANTAWORK_SCAN_HARNESS_SKILLS:'1',
     SANTAWORK_PORT:port,SANTA_DASHBOARD_SCRIPT:dashboard,
     SANTA_WATCHER_SCRIPT:watcher,SANTA_PYTHON_BIN:shim,SANTA_OSASCRIPT_BIN:shim});
   const hook = (event,input={},extra={})=>new Promise((ok,no)=>{

@@ -17,9 +17,9 @@ function fixture(t) {
     { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git(repo, 'init', '-q'); git(repo, 'commit', '-qm', 'initial', '--allow-empty');
   const rotation = [{ provider: 'a', model: 'stub', weight: 1 }];
-  fs.writeFileSync(path.join(dir, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(dir, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 10 } }));
-  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, 'maki'), `#!${process.execPath}
 const fs = require('node:fs'), cp = require('node:child_process');
 const id = process.env.SANTA_TASK_ID, prompt = fs.readFileSync(0, 'utf8');
 fs.writeFileSync(process.env.HOME + '/' + id + '.json', JSON.stringify({ prompt,
@@ -27,7 +27,7 @@ fs.writeFileSync(process.env.HOME + '/' + id + '.json', JSON.stringify({ prompt,
   output: fs.existsSync('output') ? fs.readFileSync('output', 'utf8') : null, dirty: fs.existsSync('dirty') }));
 console.log(JSON.stringify({type:'result', subtype:'success', is_error:false, result: 'RESULT-' + id + '-' + 'x'.repeat(5000)}));
 `, { mode: 0o755 });
-  const stateFile = id => path.join(home, '.santaclaude/pipelines', id + '.json');
+  const stateFile = id => path.join(home, '.santawork/pipelines', id + '.json');
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
   const run = (tasks, id = 'pipe_base', extra = []) => {
     const spec = path.join(dir, 'spec.json'); fs.writeFileSync(spec, JSON.stringify({ mode: 'fast', tasks }));

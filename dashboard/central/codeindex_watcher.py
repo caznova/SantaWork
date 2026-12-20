@@ -24,8 +24,12 @@ JANITOR_EVERY_S = 3600.0
 DISCOVER_EVERY_S = 300.0
 
 
+PROJECT_ALIASES: dict[str, str] = {}
+
+
 def _project_id(path: Path) -> str:
-    return re.sub(r"[^a-z0-9._-]+", "-", path.name.lower()).strip("-_") or "project"
+    cleaned = re.sub(r"[^a-z0-9_-]+", "_", path.name.lower()).strip("_") or "default"
+    return PROJECT_ALIASES.get(cleaned, cleaned)
 
 
 class CodeIndexWatcher:
@@ -290,9 +294,21 @@ class CodeIndexWatcher:
                 res = {"status": "error", "error": str(exc)}
             return res
 
+    def _host_worktree_id(self) -> str:
+        state_dir = Path(self.manager.state_dir)
+        for rel, key in (("code-index/host.json", "worktree_id"), ("mesh.json", "node_id")):
+            try:
+                raw = json.loads((state_dir / rel).read_text(encoding="utf-8"))
+                val = str(raw.get(key) or "").strip() if isinstance(raw, dict) else ""
+                if val and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", val):
+                    return val
+            except (OSError, ValueError):
+                continue
+        return "main"
+
     def _delta_sync(self, project_id: str, root: Path, fp: dict, yield_s: float = 0.0) -> dict:
         call = lambda sub, body: self.manager.handle_http("code-index", "POST", sub, {}, body, {})
-        code, begin = call("sync/begin", {"project_id": project_id, "worktree_id": "main"})
+        code, begin = call("sync/begin", {"project_id": project_id, "worktree_id": self._host_worktree_id()})
         if code != 200:
             return {"status": "error", "error": f"sync/begin HTTP {code}: {begin}"}
         base = begin.get("base_files") or {}

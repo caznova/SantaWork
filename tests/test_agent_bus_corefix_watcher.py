@@ -320,9 +320,9 @@ def test_models_exact_then_base_name_explicit_ccd_defaults_only_from_live_catalo
 
     cat = ["ccd/claude-fable-5-1", "cc/claude-opus-5", "cx/gpt-6-astra[1m]", "gw/gpt-6.1-terra[1m]",
            "mm/mimo-v2.6-pro"]
-    # Explicit ccd configuration is allowed; unqualified/other-provider Claude IDs remain cliDenied.
+    # Explicit ccd configuration is allowed; cc/claude-* models run on Maki/Pi without Claude CLI deny-list.
     assert resolve(cat, "claude-opus-5", "ccd/claude-fable-5-1", "cc/claude-opus-5", "gpt-6-astra") == \
-        ["ccd/claude-fable-5-1", "cx/gpt-6-astra[1m]"]
+        ["cc/claude-opus-5", "ccd/claude-fable-5-1", "cx/gpt-6-astra[1m]"]
     assert resolve(cat, "claude-fable-5-1") == ["cx/gpt-6-astra[1m]", "mm/mimo-v2.6-pro"]
     assert resolve(["ccd/claude-fable-5-1[1m]"], "ccd/claude-fable-5-1") == ["ccd/claude-fable-5-1[1m]"]
     # exact beats base name; a base name with the suffix beats the suffix-less match

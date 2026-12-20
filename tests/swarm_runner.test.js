@@ -14,7 +14,7 @@ const { cleanEnv, stripInheritedEnv } = require('./helpers/env');
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-home-'));
 stripInheritedEnv();
-process.env.HOME = home; // pool turn state goes here, not ~/.santaclaude
+process.env.HOME = home; // pool turn state goes here, not ~/.santawork
 process.env.SANTACLAUDE_ROOT = path.join(__dirname, '..');
 const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist');
 const INDEX = path.join(DIST, 'index.js');
@@ -28,7 +28,7 @@ const skills = { resolveSkills: async () => ({ shortlist: [] }), exportSkill: as
 function runner() {
   const bridge = new SupervisorBridge();
   bridge.sendMacNotification = () => {};
-  bridge.defaultCli = () => 'claude';
+  bridge.defaultCli = () => 'maki';
   return new DAGPipelineRunner(bridge, 4, { mintRunToken: async () => null }, undefined, skills);
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -63,7 +63,7 @@ test('a worker that throws fails its own task and leaves siblings running', asyn
   const originalSpawn = childProcess.spawn;
   let attempted = false;
   childProcess.spawn = (command, ...args) => {
-    if (command === 'claude') { attempted = true; throw new Error('worker spawn fixture failure'); }
+    if (command === 'maki' || command === 'claude') { attempted = true; throw new Error('worker spawn fixture failure'); }
     return originalSpawn(command, ...args);
   };
   const p = pipeline([task('ok', { command: 'sleep 0.3' }), task('throws', { type: 'llm_worker', prompt: 'do it',
@@ -113,7 +113,7 @@ test('a passing pipeline writes no skill and approves no memory', async () => {
     assert.strictEqual(ok, true);
     assert.ok(p.tasks[0].liveLog.length > 0, 'task produced log lines a learner would have used');
     assert.deepStrictEqual(calls.filter(c => /\/rpc|boss-review/.test(c)), []);
-    assert.ok(!fs.existsSync(path.join(home, '.santaclaude', 'skills', 'learned')), 'no learned skill written');
+    assert.ok(!fs.existsSync(path.join(home, '.santawork', 'skills', 'learned')), 'no learned skill written');
   } finally {
     http.request = realRequest;
   }
@@ -123,13 +123,13 @@ test('a passing pipeline writes no skill and approves no memory', async () => {
 
 const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 50)); return cond(); };
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-const pipelinesDir = () => path.join(home, '.santaclaude', 'pipelines');
+const pipelinesDir = () => path.join(home, '.santawork', 'pipelines');
 const stateFile = id => path.join(pipelinesDir(), `${id}.json`);
 
 // stub model pools so the pool checks pass without any real provider (script_only tasks call no CLI)
 const stubRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-root-'));
 fs.mkdirSync(path.join(stubRoot, 'config'));
-fs.writeFileSync(path.join(stubRoot, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(stubRoot, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: [{ provider: 'agy', model: 'fast-m', weight: 1 }] } },
   shared_pool: { rotation: [{ provider: 'muse', model: 'normal-m', weight: 1 }] },
   engine_policy: { step_timeout_seconds: 60 },
@@ -160,7 +160,7 @@ test('run (default) launches detached: receipt in < 3 s, pipeline file at once, 
   assert.ok(elapsed < 3000, `run must return immediately, took ${elapsed}ms\nstdout: ${r.out}\nstderr: ${r.err}`);
   const id = (r.out.match(/pipe_[0-9a-z]+/) || [])[0];
   assert.ok(id, `launch receipt names the pipeline id; stdout:\n${r.out}`);
-  const logPath = path.join(home, '.santaclaude', 'runs', `${id}.log`);
+  const logPath = path.join(home, '.santawork', 'runs', `${id}.log`);
   assert.ok(r.out.includes(logPath), `launch receipt names the log path; stdout:\n${r.out}`);
   assert.ok(fs.existsSync(stateFile(id)), `pipeline file exists immediately: ${stateFile(id)}`);
   const initial = json(stateFile(id));

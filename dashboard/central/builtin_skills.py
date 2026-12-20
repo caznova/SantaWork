@@ -8,6 +8,7 @@ Payload compatible with mods/claude-mod/src/services/bridgeClient.ts and dashboa
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 import sqlite3
 import threading
@@ -40,7 +41,13 @@ def _meta_from_md(skill_md: str) -> tuple:
 
 
 def _keywords(text: str) -> set:
-    return set(re.findall(r"[a-z0-9]+", text.lower()))
+    low = (text or "").lower()
+    toks = set(re.findall(r"[a-z0-9]+", low))
+    for run in re.findall(r"[\u0e00-\u0e7f]{2,}", low):
+        toks.add(run)
+        if len(run) >= 3:
+            toks.update(run[i:i + 3] for i in range(len(run) - 2))
+    return toks
 
 
 class BuiltinSkills:
@@ -100,10 +107,9 @@ class BuiltinSkills:
                     for r, vec in zip(rows, vecs)
                 ]
             with self._db_lock:
-                self.vectors.clear_collection("skills")
-                if items:
-                    self.vectors.upsert_many("skills", items)
-                self.vectors.set_collection_signature("skills", *target_sig)
+                live_ids = {r[0] for r in self._con.execute("SELECT id FROM skills").fetchall()}
+                filtered = [it for it in items if it[0] in live_ids]
+                self.vectors.replace_collection("skills", filtered, *target_sig)
                 self._synced_sig = target_sig
 
     def learn(self, payload: dict) -> tuple:
@@ -164,12 +170,13 @@ class BuiltinSkills:
     def inventory(self) -> tuple:
         with self._db_lock:
             rows = self._con.execute(
-                "SELECT s.id, s.name, s.description, s.updated_at, s.source_dir,"
+                "SELECT s.id, s.name, s.description, s.updated_at, s.source_dir, s.skill_md,"
                 " (SELECT COUNT(*) FROM companions c WHERE c.skill_id = s.id) FROM skills s"
                 " ORDER BY s.updated_at DESC").fetchall()
-        return 200, {"skills": [
+        return 200, {"client_id": "santawork", "generation": len(rows), "skills": [
             {"id": r[0], "name": r[1], "description": r[2], "updated_at": r[3],
-             "companion_count": int(r[5]), "source_dir": r[4]} for r in rows]}
+             "sha256": hashlib.sha256((r[5] or "").encode("utf-8")).hexdigest(),
+             "companion_count": int(r[6]), "source_dir": r[4]} for r in rows]}
 
     def export(self, skill_id: str, owner_client_id: str = "") -> tuple:
         with self._db_lock:

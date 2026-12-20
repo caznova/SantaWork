@@ -14,12 +14,12 @@ const home = tmp('ts-home-');
 const root = tmp('ts-root-');
 const bin = tmp('ts-bin-');
 fs.mkdirSync(path.join(root, 'config'));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: [{ provider: 'a', model: 'stub', weight: 1 }, { provider: 'a', model: 'fallback', weight: 1 }] } },
   shared_pool: { rotation: [{ provider: 'a', model: 'stub', weight: 1 }, { provider: 'a', model: 'fallback', weight: 1 }] },
   engine_policy: { step_timeout_seconds: 60 },
 }));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node
+fs.writeFileSync(path.join(bin, 'maki'), `#!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
 const prompt = fs.readFileSync(0, 'utf8');
@@ -39,7 +39,7 @@ if (process.env.TS_ACTION === 'gated' || process.env.TS_ACTION === 'rename') {
 }
 if (process.env.TS_KEEP) fs.writeFileSync(path.join(process.cwd(), 'worker.txt'), 'keep worktree');
 if (process.env.TS_ACTION === 'fail' || process.env.TS_ACTION === 'fail-edit') process.exit(1);
-if (process.env.TS_ACTION === 'relay' && process.argv[process.argv.indexOf('--model') + 1] === 'stub') process.exit(1);
+if (process.env.TS_ACTION === 'relay' && (process.argv[process.argv.indexOf('--model') + 1] || '').replace(/^(?:a|9router)\\//, '') === 'stub') process.exit(1);
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done\\n**JOB DONE**' }));
 `, { mode: 0o755 });
 stripInheritedEnv();

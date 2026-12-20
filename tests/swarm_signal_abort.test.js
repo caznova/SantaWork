@@ -21,13 +21,14 @@ function fixture(t, behavior, beforeSpawn = false) {
   const bin = path.join(dir, 'bin');
   for (const p of [home, path.join(root, 'config'), bin]) fs.mkdirSync(p, { recursive: true });
   const rotation = ['first', 'second'].map(model => ({ provider: 'a', model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
   }));
   const launchesFile = path.join(dir, 'launches');
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-printf '%s %s\\n' "$$" "$3" >> '${launchesFile}'
-if [ "$3" = first ]; then
+  fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+printf '%s %s\\n' "$$" "$m" >> '${launchesFile}'
+if [ "$m" = first ]; then
   ${behavior}
 fi
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
@@ -67,9 +68,9 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
     fs.rmSync(dir, { recursive: true, force: true });
   });
   return { child, closed, launches, dir, output: () => output,
-    ledger: () => fs.readFileSync(path.join(home, '.santaclaude/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
-    state: () => JSON.parse(fs.readFileSync(path.join(home, '.santaclaude/pipelines/pipe_signal.json'), 'utf8')),
-    cooldown: path.join(home, '.santaclaude/model-cooldowns.json') };
+    ledger: () => fs.readFileSync(path.join(home, '.santawork/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
+    state: () => JSON.parse(fs.readFileSync(path.join(home, '.santawork/pipelines/pipe_signal.json'), 'utf8')),
+    cooldown: path.join(home, '.santawork/model-cooldowns.json') };
 }
 
 test('runner SIGTERM records aborted, persists signal/time, kills worker and never relays', { timeout: 20000 }, async t => {

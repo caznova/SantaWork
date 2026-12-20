@@ -58,21 +58,22 @@ async function run(models, recall, exitCodes = [], mintToken = attempt => `run_$
   const skills = { resolveSkills: async () => ({ shortlist: [] }), exportSkill: async () => null,
     proposeTaskSkill: async () => { throw Error('no task skill should be proposed'); } };
   childProcess.spawn = (command, argv, options) => {
+    const baseCmd = path.basename(command);
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
     child.pid = 900000000 + spawned.length;
     child.kill = () => true;
-    const record = { command, prompt: '', argv, options };
+    const record = { command: baseCmd, prompt: '', argv, options };
     child.stdin = new EventEmitter();
-    child.stdin.end = input => { record.prompt = command === 'agy' ? JSON.parse(input).message.content : input; };
-    if (command === 'muse') record.prompt = fs.readFileSync(argv.at(-1).match(/instructions in (.*)\.$/)[1], 'utf8');
+    child.stdin.end = input => { record.prompt = baseCmd === 'agy' ? JSON.parse(input).message.content : input; };
+    if (baseCmd === 'muse') record.prompt = fs.readFileSync(argv.at(-1).match(/instructions in (.*)\.$/)[1], 'utf8');
     spawned.push(record);
     const exitCode = exitCodes[spawned.length - 1] ?? 0;
     setImmediate(() => {
-      if (command === 'agy') child.stdout.emit('data', Buffer.from('{"event":"result","result":{"status":"SUCCESS","response":"ok\\n**JOB DONE**"}}\n'));
-      if (command === 'muse') child.stdout.emit('data', Buffer.from('{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":"ok\\n**JOB DONE**"}}\n'));
-      if (command === 'claude') child.stdout.emit('data', Buffer.from('{"type":"result","result":"ok\\n**JOB DONE**"}\n'));
+      if (baseCmd === 'agy') child.stdout.emit('data', Buffer.from('{"event":"result","result":{"status":"SUCCESS","response":"ok\\n**JOB DONE**"}}\n'));
+      if (baseCmd === 'muse') child.stdout.emit('data', Buffer.from('{"payload_type":"run.terminal.completed","payload":{"terminal":"completed","text":"ok\\n**JOB DONE**"}}\n'));
+      if (baseCmd === 'claude' || baseCmd === 'maki') child.stdout.emit('data', Buffer.from('{"type":"result","result":"ok\\n**JOB DONE**"}\n'));
       child.emit('close', exitCode, null);
     });
     return child;
@@ -88,7 +89,7 @@ async function run(models, recall, exitCodes = [], mintToken = attempt => `run_$
 
 test('MCP sync precedes spawn while all three CLIs receive the identical approved memory block', async () => {
   const prompts = [];
-  for (const provider of ['a', 'agy', 'muse']) {
+  for (const provider of ['a', 'claude', 'agy', 'muse']) {
     const calls = [];
     const events = [];
     const syncMcp = async (_root, target) => {
@@ -106,26 +107,26 @@ test('MCP sync precedes spawn while all three CLIs receive the identical approve
     const expected = `Investigate the failure\n\n--- [SantaClaude Task Skills] ---`;
     assert.ok(spawned[0].prompt.startsWith(expected), `${provider} receives staged task skills after the task`);
     assert.equal(spawned[0].prompt.split('--- [SantaClaude Task Skills] ---').length - 1, 1);
-    if (provider === 'a') {
+    if (provider === 'claude') {
       assert.ok(spawned[0].prompt.includes(`\n\n${block}\n\n${SUBAGENT_HINT}`));
       assert.ok(spawned[0].prompt.includes(`\n${CORE_TOOLS_HINT}`));
       assert.ok(spawned[0].prompt.includes(`${CORE_TOOLS_TAIL}\n\n${KILL_GUARD}\n[SantaClaude Policy:`));
       const argv = spawned[0].argv;
       assert.ok(!argv.includes('--append-system-prompt'), 'no completion-marker system prompt is appended');
     } else {
-
       assert.ok(spawned[0].prompt.includes(`\n\n${block}\n\n${KILL_GUARD}\n--- [SantaClaude Worker Context] ---`));
       assert.ok(spawned[0].prompt.includes('--- [SantaClaude Worker Context] ---'));
       assert.ok(spawned[0].prompt.indexOf('SantaClaude Memory: approved')
         < spawned[0].prompt.indexOf('SantaClaude Worker Context'), 'preamble comes after the memory block');
+      if (provider === 'a') assert.ok(!spawned[0].argv.includes('--append-system-prompt'));
     }
     assert.doesNotMatch(spawned[0].prompt, /end your final answer with|Required final answer format/,
       `${provider} prompt carries no completion-marker instruction`);
     assert.equal(spawned[0].prompt.split(block).length - 1, 1, `${provider} prompt must hold exactly ONE memory block`);
     assert.deepEqual(calls, [['Investigate the failure', minted[0].project, 20, 3500, 'run_1.secret']]);
     assert.equal(spawned[0].options.env.SANTA_WORKER_MEMORY_TOKEN, 'run_1.secret');
-    assert.deepEqual(events, provider === 'a' ? ['recall'] : ['sync', 'recall']);
-    if (provider !== 'a') assert.ok(t.liveLog.some(line => line.startsWith(`MCP → ${provider}:`)));
+    assert.deepEqual(events, ['a', 'claude'].includes(provider) ? ['recall'] : ['sync', 'recall']);
+    if (!['a', 'claude'].includes(provider)) assert.ok(t.liveLog.some(line => line.startsWith(`MCP → ${provider}:`)));
     prompts.push(spawned[0].prompt);
   }
   // the approved memory block itself is byte-identical across all three CLIs, and appears once per prompt
@@ -135,11 +136,11 @@ test('MCP sync precedes spawn while all three CLIs receive the identical approve
 
 test('a prompt mentioning JOB DONE receives no runner-appended completion instruction', async () => {
   const { workerLaunch } = require(path.join(dist, 'supervisor', 'dagRunner.js'));
-  for (const provider of ['a', 'agy', 'muse']) {
+  for (const provider of ['a', 'claude', 'agy', 'muse']) {
     const t = task(badge(provider, 'legacy'));
     t.prompt = 'Do the task. When verified, end with **JOB DONE**.';
     const launch = workerLaunch(t, 'legacy-pipeline', home, t.modelBadge, '', '', null, 'legacy-run', { preamble: '\nLegacy preamble' });
-    const prompt = provider === 'a' ? launch.stdin
+    const prompt = ['a', 'claude'].includes(provider) ? launch.stdin
       : provider === 'agy' ? JSON.parse(launch.stdin).message.content : fs.readFileSync(launch.promptFile, 'utf8');
     if (launch.promptFile) fs.unlinkSync(launch.promptFile);
     assert.equal(prompt.split('**JOB DONE**').length - 1, 1,
@@ -189,9 +190,7 @@ test('relay keeps first recall block and puts handoff note after it', async () =
   assert.equal(calls.length, 1, 'relay reuses the original snapshot instead of recalling again');
   assert.equal(minted.length, 2, 'each attempt still gets its own run token');
   assert.ok(spawned[0].prompt.startsWith('Investigate the failure\n\n--- [SantaClaude Task Skills] ---'));
-  assert.ok(spawned[0].prompt.includes(`\n\n${block}\n\n${SUBAGENT_HINT}`));
-  assert.ok(spawned[0].prompt.includes(`\n${CORE_TOOLS_HINT}`));
-  assert.ok(spawned[0].prompt.includes(`${CORE_TOOLS_TAIL}\n\n${KILL_GUARD}\n[SantaClaude Policy:`));
+  assert.ok(spawned[0].prompt.includes(`\n\n${block}\n\n${KILL_GUARD}\n--- [SantaClaude Worker Context] ---`));
   assert.ok(spawned[1].prompt.includes(`${block}\n--- [SantaClaude Relay Handoff] ---`));
   assert.doesNotMatch(spawned[1].prompt, /end your final answer with/);
   assert.equal(spawned[1].options.env.SANTA_WORKER_MEMORY_TOKEN, 'run_2.secret');

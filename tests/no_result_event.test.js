@@ -11,8 +11,9 @@ const { stripInheritedEnv } = require('./helpers/env');
 const tmp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const home = tmp('no-result-home-'), root = tmp('no-result-root-'), bin = tmp('no-result-bin-');
 fs.mkdirSync(path.join(root, 'config'));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+case "$m" in
   cut)
     echo '{"type":"system","subtype":"init","session_id":"s1","model":"cut"}'
     echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Partial answer"}]}}'
@@ -39,7 +40,7 @@ const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist');
 const { SupervisorBridge } = require(path.join(DIST, 'supervisor', 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'supervisor', 'dagRunner.js'));
 const { StreamJsonLog } = require(path.join(DIST, 'supervisor', 'workerOutput.js'));
-const ledger = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const ledger = path.join(home, '.santawork', 'model-attempts.jsonl');
 const task = model => ({ id: 'one', title: 'one', type: 'llm_worker', prompt: 'Reply with exactly: PONG', scope: [],
   dependsOn: [], status: 'pending', liveLog: [], modelBadge: { provider: 'a', model, effort: 'low', backend: '9router' } });
 const pipeline = t => ({ pipelineId: `pipe_no_result_${Math.random().toString(36).slice(2)}`, name: 'no-result',
@@ -47,7 +48,7 @@ const pipeline = t => ({ pipelineId: `pipe_no_result_${Math.random().toString(36
 const skills = { resolveSkills: async () => ({ shortlist: [] }), exportSkill: async () => null, proposeTaskSkill: async () => null };
 const runner = model => {
   const rotation = [model, 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
   }));
   const b = new SupervisorBridge(); b.sendMacNotification = () => {};

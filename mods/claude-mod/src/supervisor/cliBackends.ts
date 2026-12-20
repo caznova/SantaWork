@@ -6,7 +6,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { CustomProviderConfig, ModelBadge } from '../types';
 import { isAuthFailure, MAX_LIVE_LOG_LINE_CHARS, NdjsonLog, PER_MODEL_CREDENTIAL_ERROR, StreamJsonLog, short, terminalApiError } from './workerOutput';
-import { configuredCliPath, customProviderSecret, findCustomProvider, gatewayToken, providerServerUrl } from './ninerouterEnv';
+import { configuredCliPath, customProviderSecret, findCustomProvider, gatewayToken, meshMasterServicesHost, providerServerUrl } from './ninerouterEnv';
 import { santaworkHome } from './configBootstrap';
 
 const ORIGINAL_SPAWN = childProcess.spawn;
@@ -141,10 +141,10 @@ interface WorkerEndpoint {
   gatewayKey?: string;
 }
 
-const MAKI_CODEC: Record<PiApi, 'anthropic' | 'openai-responses' | 'openai-chat'> = {
+const MAKI_CODEC: Record<PiApi, 'anthropic' | 'openai-responses' | 'openai'> = {
   'anthropic-messages': 'anthropic',
   'openai-responses': 'openai-responses',
-  'openai-completions': 'openai-chat',
+  'openai-completions': 'openai',
 };
 
 /** api_format auto-detection when a custom provider omits it. */
@@ -190,9 +190,15 @@ export function preparePiAgentDir(model: ModelBadge, opts: {
   const provider = { baseUrl: ep.baseUrl, api: ep.api, authHeader: true, apiKey: '$SANTA_PI_GATEWAY_KEY', models: [{ id: ep.id, name: ep.id, reasoning: true, input: ['text', 'image'],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: ep.id.includes('[1m]') ? 1000000 : 200000,
     maxTokens: 32000 }] };
-  const parent = path.join(santaworkHome(env, home), 'pi-workers'), agentDir = path.join(parent, randomUUID());
-  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(agentDir, { mode: 0o700 });
+  const parent = path.join(santaworkHome(env, home), 'pi-workers');
+  let agentDir = path.join(parent, randomUUID());
+  try {
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(agentDir, { mode: 0o700 });
+  } catch {
+    agentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'santa-pi-'));
+    fs.chmodSync(agentDir, 0o700);
+  }
   try {
     fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: { [ep.providerSlug]: provider } }), { mode: 0o600 });
     if (opts.mcpConfigPath) {
@@ -308,14 +314,23 @@ export function prepareMakiAgentDir(model: ModelBadge, opts: {
   const contextWindow = id.includes('[1m]') ? 1000000 : 200000;
   const effort = launchModel(model).effort;
   const serverUrl = providerServerUrl(env, home);
-  const hosts = [...new Set([hostOf(providerBaseUrl), hostOf(serverUrl)]
+  const meshHost = meshMasterServicesHost(env, home);
+  const serverPort = (() => { try { return new URL(serverUrl).port || '19898'; } catch { return '19898'; } })();
+  const meshServerHost = meshHost && meshHost !== '127.0.0.1' && meshHost !== 'localhost' ? `${meshHost}:${serverPort}` : undefined;
+  const hosts = [...new Set([hostOf(providerBaseUrl), hostOf(serverUrl), meshServerHost]
     .filter((h): h is string => !!h))];
 
-  const parent = path.join(santaworkHome(env, home), 'maki-workers'), rootDir = path.join(parent, randomUUID());
+  const parent = path.join(santaworkHome(env, home), 'maki-workers');
+  let rootDir = path.join(parent, randomUUID());
+  try {
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(rootDir, { mode: 0o700 });
+  } catch {
+    rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'santa-maki-'));
+    fs.chmodSync(rootDir, 0o700);
+  }
   const configHome = path.join(rootDir, 'cfg'), stateHome = path.join(rootDir, 'state'), dataHome = path.join(rootDir, 'data');
   const makiDir = path.join(configHome, 'maki');
-  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(rootDir, { mode: 0o700 });
   const write = (file: string, text: string) => fs.writeFileSync(path.join(makiDir, file), text, { mode: 0o600 });
   try {
     for (const dir of [configHome, makiDir, path.join(makiDir, 'lua'), stateHome, dataHome]) fs.mkdirSync(dir, { mode: 0o700 });

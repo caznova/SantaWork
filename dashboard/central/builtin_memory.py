@@ -47,6 +47,16 @@ APPROVE_ORIGINS = {"human", "boss", "chat", "user", "sync"}
 APPROVE_ROLES = {"boss", "admin"}
 
 
+def _lex_tokens(text: str) -> set[str]:
+    low = (text or "").lower()
+    toks = set(re.findall(r"[a-z0-9]+", low))
+    for run in re.findall(r"[\u0e00-\u0e7f]{2,}", low):
+        toks.add(run)
+        if len(run) >= 3:
+            toks.update(run[i:i + 3] for i in range(len(run) - 2))
+    return toks
+
+
 def screen_text(text: str) -> list:
     tags = []
     if any(rx.search(text) for rx in SECRET_RES):
@@ -171,10 +181,10 @@ class BuiltinMemory:
                     for m, vec in zip(rows, vecs)
                 ]
             with self._db_lock:
-                self.vectors.clear_collection("memories")
-                if items:
-                    self.vectors.upsert_many("memories", items)
-                self.vectors.set_collection_signature("memories", *target_sig)
+                live_ids = {r[0] for r in self._con.execute(
+                    "SELECT id FROM memories WHERE status='approved'").fetchall()}
+                filtered = [it for it in items if it[0] in live_ids]
+                self.vectors.replace_collection("memories", filtered, *target_sig)
                 self._synced_sig = target_sig
 
     def _publish(self, mem_id: str) -> None:
@@ -252,10 +262,10 @@ class BuiltinMemory:
             rows = [m for m in rows if m["scope"] == "shared"
                     or (m["scope"] == "project" and (not project or m["project"] == proj))]
         if query:
-            q_tokens = set(re.findall(r"[a-z0-9]+", query.lower()))
+            q_tokens = _lex_tokens(query)
 
             def lex(m):
-                t_tokens = set(re.findall(r"[a-z0-9]+", m["text"].lower()))
+                t_tokens = _lex_tokens(m["text"])
                 return len(q_tokens & t_tokens) / max(len(q_tokens), 1)
 
             for m in rows:

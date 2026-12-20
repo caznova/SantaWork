@@ -26,7 +26,7 @@ const home = tmp('sm-home-');
 const root = tmp('sm-root-');
 const bin = tmp('sm-bin-');
 const ran = tmp('sm-ran-');
-const configPath = path.join(root, 'config', 'santaclaude.json');
+const configPath = path.join(root, 'config', 'santawork.json');
 const FAST_M = 'fast-m-low';
 const OPUS_MED = 'claude-opus-5-5-medium';
 const ARGON_MED = 'gemini-4-argon-medium';
@@ -95,7 +95,7 @@ printf '%s\\n' '{"payload_type":"run.terminal.completed","payload":{"terminal":"
 fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\necho "claude spawned" >&2\nexit 1\n', { mode: 0o755 });
 
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' }).trim();
-const recentFile = path.join(home, '.santaclaude', 'pinned-recent-failures.json');
+const recentFile = path.join(home, '.santawork', 'pinned-recent-failures.json');
 const run = (spec, ...flags) => {
   const extraEnv = (flags.length && typeof flags[flags.length - 1] === 'object' && !Array.isArray(flags[flags.length - 1]))
     ? flags.pop()
@@ -108,7 +108,7 @@ const run = (spec, ...flags) => {
   fs.writeFileSync(path.join(r, 'spec.json'), JSON.stringify(spec));
   fs.rmSync(path.join(ran, 'runs'), { force: true });
   fs.rmSync(path.join(ran, 'muse-argv'), { force: true });
-  fs.rmSync(path.join(home, '.santaclaude', 'pipelines'), { recursive: true, force: true });
+  fs.rmSync(path.join(home, '.santawork', 'pipelines'), { recursive: true, force: true });
   // --foreground: these tests assert the blocking contract (final dashboard + stub side effects), not the launch receipt
   const out = spawnSync(process.execPath, [path.join(DIST, 'index.js'), 'run', 'spec.json', '--foreground', ...flags], {
     cwd: r, encoding: 'utf8', timeout: 60000,
@@ -119,7 +119,7 @@ const run = (spec, ...flags) => {
   try { lines = fs.readFileSync(path.join(ran, 'runs'), 'utf8').trim().split('\n').filter(Boolean); } catch {}
   const runs = Object.fromEntries(lines.map(l => l.split(' ')));
   // live log per task from the pipeline state file the runner wrote
-  const folder = path.join(home, '.santaclaude', 'pipelines');
+  const folder = path.join(home, '.santawork', 'pipelines');
   const snaps = fs.existsSync(folder) ? fs.readdirSync(folder).filter(f => f.endsWith('.json')).map(f => path.join(folder, f)) : [];
   const logs = snaps.length ? Object.fromEntries(JSON.parse(fs.readFileSync(snaps[0], 'utf8')).tasks.map(t => [t.id, (t.live_log || []).join('\n')])) : {};
   return { out: out.stdout + out.stderr, runs, lines, logs };
@@ -268,7 +268,7 @@ test('pinned: task job beats spec job, spec job beats default_job, two names in 
 
 test('pinned: a non-benched failure is avoided in the next independent pipeline', () => {
   writeConfig(['pinned']);
-  const cooldownFile = path.join(home, '.santaclaude', 'model-cooldowns.json');
+  const cooldownFile = path.join(home, '.santawork', 'model-cooldowns.json');
   fs.rmSync(cooldownFile, { force: true });
   const first = run({ effort: 'high', tasks: [task('relay-first', [], { job: 'rca' })] });
   assert.match(first.out, /all tasks passed/);
@@ -398,7 +398,7 @@ test('effort rules: fast uses mode_routes.fast.effort (default low, ignoring spe
   assert.match(logs['t-pin-default'], /→ agy\/gemini-4-argon \(effort: medium \(pinned default\), pool: pinned, job general \(card General\)/);
 
   // Check attempt ledger records effort + effort_source
-  const ledger = fs.readFileSync(path.join(home, '.santaclaude', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const ledger = fs.readFileSync(path.join(home, '.santawork', 'model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   const byTask = Object.fromEntries(ledger.map(e => [e.task_id, e]));
   assert.strictEqual(byTask['t-fast'].effort, 'medium');
   assert.strictEqual(byTask['t-fast'].effort_source, 'fast pool');
@@ -471,7 +471,7 @@ test('santa pool CLI output: shows fast/pinned effort headers, default boss, bas
   assert.doesNotMatch(txt, /^normal \(/m);
   assert.match(txt, /pinned \(random per card, skips recently failed\):/);
   assert.match(txt, /effort: per task \(spec\), default medium/);
-  assert.match(txt, /jev: off/);
+  assert.match(txt, /decision model: off/);
   assert.match(txt, /default job: rca/);
   assert.match(txt, /default boss: Root Cause/);
   assert.match(txt, /▸ Root Cause \[default boss\]/);

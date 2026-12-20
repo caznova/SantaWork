@@ -13,7 +13,7 @@ VALID_OUTCOMES = OK_OUTCOMES | ERROR_OUTCOMES | {"aborted"}
 VALID_PICKS = frozenset({"weighted", "pinned", "relay", "cli_cap"})
 VALID_POOLS = frozenset({"fast", "normal", "pinned"})
 VALID_PROVIDERS = frozenset({"a", "agy", "muse", "claude", "codex"})
-_CUSTOM_PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+_CUSTOM_PROVIDER_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 WINDOW_SECONDS: dict[str, float] = {
     "24h": 86400.0,

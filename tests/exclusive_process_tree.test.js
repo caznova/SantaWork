@@ -18,7 +18,7 @@ function fixture(t, type, end, descendant) {
   const file = name => path.join(home, name), has = name => fs.existsSync(file(name));
   const read = name => JSON.parse(fs.readFileSync(file(name), 'utf8'));
   const rotation = [{ provider: 'a', model: 'stub', weight: 1 }];
-  fs.writeFileSync(path.join(dir, 'config/santaclaude.json'), JSON.stringify({ mode_routes: { fast: { rotation } },
+  fs.writeFileSync(path.join(dir, 'config/santawork.json'), JSON.stringify({ mode_routes: { fast: { rotation } },
     shared_pool: { rotation }, engine_policy: { step_timeout_seconds: end === 'idle' && !descendant ? 1 : 60 } }));
   const env = cleanEnv({ HOME: home, CLAUDE_CONFIG_DIR: home, XDG_DATA_HOME: home, SANTACLAUDE_ROOT: dir,
     PATH: bin + ':' + process.env.PATH, SANTA_NO_DELEGATE: '1', SANTA_STUDIO_HOST: '127.0.0.1',
@@ -26,7 +26,7 @@ function fixture(t, type, end, descendant) {
   for (const args of [['init', '-q'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial', '--allow-empty']]) {
     const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr);
   }
-  const worker = path.join(bin, 'claude'), leaf = path.join(dir, 'leaf.cjs');
+  const worker = path.join(bin, 'maki'), leaf = path.join(dir, 'leaf.cjs');
   fs.writeFileSync(leaf, `const fs=require('fs'),p=process.env.HOME+'/';process.on('SIGTERM',()=>{});
 fs.writeFileSync(p+'leaf.pid',String(process.pid));setInterval(()=>fs.writeFileSync(p+'heartbeat',String(Date.now())),25);`);
   fs.writeFileSync(worker, `#!${process.execPath}
@@ -69,7 +69,7 @@ fs.writeFileSync(p+'observed',JSON.stringify({at:Date.now(),alive:ids.filter(pid
     for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
     await until(() => pids.every(pid => !alive(pid))); fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { file, has, read, run, holder, next, env, repo, lock: file('.santaclaude/locks/exclusive-deploy') };
+  return { file, has, read, run, holder, next, env, repo, lock: file('.santawork/locks/exclusive-deploy') };
 }
 
 for (const type of ['script_only', 'llm_worker']) test(`${type}: TERM-trapping watchdog holder cannot overlap successor (review probe)`, { timeout: 35000 }, async t => {

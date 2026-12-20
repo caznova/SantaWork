@@ -22,7 +22,7 @@ function fixture(provider) {
   const home = path.join(dir, 'home'), root = path.join(dir, 'root'), bin = path.join(dir, 'bin');
   for (const p of [home, path.join(root, 'config'), bin]) fs.mkdirSync(p, { recursive: true });
   const rotation = [{ provider, model: 'stub', weight: 1 }];
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
   }));
   const env = cleanEnv({ HOME: home, XDG_DATA_HOME: home, CLAUDE_CONFIG_DIR: home,
@@ -37,7 +37,7 @@ test('detached inline task stays off every live argv and preserves its launch id
   const token = `RUNNER-PRIVATE-${randomUUID()}`;
   const prompt = `${token}\nภาษาไทย 🦌\n-p --flag\ntrailing whitespace  \n`;
   const capture = path.join(f.dir, 'stdin'), release = path.join(f.dir, 'release');
-  fs.writeFileSync(path.join(f.bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(f.bin, 'maki'), `#!${process.execPath}
 const fs = require('node:fs');
 fs.writeFileSync(${JSON.stringify(capture)}, fs.readFileSync(0));
 fs.writeFileSync(${JSON.stringify(f.ready)}, JSON.stringify({ pid: process.pid, taskId: process.env.SANTA_TASK_ID }));
@@ -48,9 +48,9 @@ const timer = setInterval(() => {
 }, 20);
 setTimeout(() => process.exit(90), 20000).unref();
 `, { mode: 0o755 });
-  const stateDir = path.join(f.home, '.santaclaude/pipelines');
+  const stateDir = path.join(f.home, '.santawork/pipelines');
   fs.mkdirSync(stateDir, { recursive: true });
-  const inputDir = path.join(f.home, '.santaclaude/runner-inputs');
+  const inputDir = path.join(f.home, '.santawork/runner-inputs');
   fs.mkdirSync(inputDir, { mode: 0o755 }); // The launcher must tighten an existing directory too.
   const observed = path.join(f.dir, 'handoff-observed.json'), preload = path.join(f.dir, 'observe.cjs');
   fs.writeFileSync(preload, `
@@ -108,7 +108,7 @@ if (process.argv.includes('--runner-input')) {
     assert.equal(final.tasks[0].id, initial.tasks[0].id);
     assert.equal(final.tasks[0].status, 'completed');
     await until(() => !alive(runnerPid) && !alive(worker.pid), 'runner or worker did not exit');
-    assert.deepEqual(fs.readdirSync(path.join(f.home, '.santaclaude/runner-inputs')), [], 'handoff removed after parsing');
+    assert.deepEqual(fs.readdirSync(path.join(f.home, '.santawork/runner-inputs')), [], 'handoff removed after parsing');
   } finally {
     fs.writeFileSync(release, '');
     if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
@@ -151,7 +151,7 @@ setInterval(() => {}, 1000);
     assert.ok(fs.existsSync(worker.file));
     child.kill('SIGTERM'); // Signal only the runner created by this test.
     assert.deepEqual(await closed, { code: 143, signal: null }, output);
-    const ledger = fs.readFileSync(path.join(f.home, '.santaclaude/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    const ledger = fs.readFileSync(path.join(f.home, '.santawork/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0].outcome, 'aborted');
     assert.equal(ledger[0].exit_code, 143);

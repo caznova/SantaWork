@@ -32,7 +32,7 @@ function fixture(t, tasks, policy = {}, models = ['first'], timing) {
   git('add', '.gitignore'); git('commit', '-m', 'fixture base');
   const base = git('rev-parse', 'HEAD');
   const rotation = models.map(model => ({ provider: 'a', model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation },
     engine_policy: { step_timeout_seconds: 60, ...policy },
   }));
@@ -51,11 +51,11 @@ if (fs.existsSync('.slow-handoff') && !args.includes('--porcelain') && args.some
 } else { const r=spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'});process.exit(r.status??1); }
 `, { mode: 0o755 });
   }
-  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, 'maki'), `#!${process.execPath}
 const fs = require('fs'), path = require('path'), {execFileSync} = require('child_process');
 let prompt = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', d => prompt += d);
 process.stdin.on('end', () => {
- const id = process.env.SANTA_TASK_ID, model = process.argv[process.argv.indexOf('--model') + 1];
+ const id = process.env.SANTA_TASK_ID, model = (process.argv[process.argv.indexOf('--model') + 1] || '').replace(/^(?:a|9router)\\//, '');
  fs.writeFileSync(path.join(${JSON.stringify(captures)}, id + '-' + model + '.json'), JSON.stringify({
    pid: process.pid, cwd: process.cwd(), prompt, argv: process.argv.slice(2), at: Date.now(),
    deadline: process.env.SANTA_TASK_DEADLINE, deadlineMs: process.env.SANTA_TASK_DEADLINE_MS }));
@@ -129,7 +129,7 @@ process.stdin.on('end', () => {
   return { dir, home, repo, base, env, child, closed, output: () => output,
     capture: (id, model = 'first') => JSON.parse(fs.readFileSync(path.join(captures, `${id}-${model}.json`), 'utf8')),
     has: (id, model = 'first') => fs.existsSync(path.join(captures, `${id}-${model}.json`)),
-    state: () => JSON.parse(fs.readFileSync(path.join(home, '.santaclaude/pipelines/pipe_budget.json'), 'utf8')),
+    state: () => JSON.parse(fs.readFileSync(path.join(home, '.santawork/pipelines/pipe_budget.json'), 'utf8')),
     cancel: (...args) => spawnSync(process.execPath, [entry, 'cancel', 'pipe_budget', ...args], { cwd: repo, env, encoding: 'utf8', timeout: 5000 }),
     finish: async () => { await until(() => child.exitCode !== null, 18000); return closed; },
   };
@@ -190,7 +190,7 @@ test('T3: failed budget dependency runs only opted-in downstream and supplies up
   assert.equal(rescue.status, 'completed'); assert.equal(normal.status, 'failed'); assert.ok(!f.has('default'));
   assert.match(normal.live_log.join('\n'), /Cancelled: upstream budget failed \(.+\)/);
   const prompt = f.capture('rescue').prompt;
-  assert.ok(prompt.includes(`Upstream budget failed: ${up.live_log.at(-1)}; its log: ~/.santaclaude/runs/pipe_budget/budget.log; its worktree: ${f.capture('budget').cwd}`));
+  assert.ok(prompt.includes(`Upstream budget failed: ${up.live_log.at(-1)}; its log: ${path.join(f.home, '.santawork/runs/pipe_budget/budget.log')}; its worktree: ${f.capture('budget').cwd}`));
 });
 
 test('T4: MF5 operator cancellation propagates despite onUpstreamFailure run', { timeout: 25000 }, async t => {
@@ -226,7 +226,7 @@ test('queued budget expiry writes a handoff even without spawning a worker', { t
   // Concurrent preparation may finish out of spec order. Establish the occupied CLI slot explicitly.
   const f = fixture(t, [{ id: 'blocker' },
     { id: 'gate', type: 'script_only', command: 'while test ! -f "$(dirname "$HOME")/captures/blocker-first.json"; do sleep 0.02; done' },
-    { id: 'queued', dependsOn: ['gate'], maxDurationMinutes: 0.015 }], { cli_concurrency: { claude: 1 } });
+    { id: 'queued', dependsOn: ['gate'], maxDurationMinutes: 0.015 }], { cli_concurrency: { maki: 1 } });
   await f.finish();
   assert.ok(!f.has('queued'));
   const task = f.state().tasks.find(t => t.id === 'queued');

@@ -10,6 +10,7 @@ from hierarchy_fixture import load_server
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.delenv('SANTAWORK_HOME', raising=False)
     monkeypatch.setenv('PI_CODING_AGENT_DIR', str(tmp_path / '.pi/agent'))
     return load_server(tmp_path)
 
@@ -21,7 +22,7 @@ def write_json(path, obj):
 
 def get(server, path):
     handler = Mock(path=path)
-    server.SantaDashboardHandler.do_GET(handler)
+    server.SantaDashboardHandler._get(handler)
     code, body = handler._json.call_args.args
     assert code == 200
     return body
@@ -95,7 +96,7 @@ def test_maki_agent_log(tmp_path, server, monkeypatch):
     sid = '0f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a'
     S = 1797242070
     MS = S * 1000
-    path = tmp_path / '.santaclaude/chat/maki-state/maki/sessions' / f'{v2._uuid_to_base58(sid)}.jsonl'
+    path = tmp_path / '.santawork/chat/maki-state/maki/sessions' / f'{v2._uuid_to_base58(sid)}.jsonl'
     records = [{'t': 'header', 'v': 3, 'id': sid, 'model': '9router/cx/gpt-6.1-terra[1m]', 'created_at': 100},
                {'t': 'msg', 'd': {'role': 'user', 'content': [{'type': 'text', 'text': 'Do it'}], 'created_at': MS + 1000}},
                {'t': 'msg', 'd': {'role': 'assistant', 'created_at': MS + 2000, 'content': [
@@ -154,7 +155,7 @@ def test_pipeline_history(server, tmp_path, monkeypatch):
 
 @pytest.fixture
 def history(server, tmp_path, monkeypatch):
-    root = tmp_path / '.santaclaude/pipelines'
+    root = tmp_path / '.santawork/pipelines'
     monkeypatch.setattr(server, 'PIPELINES_DIR', root)
     for pid, status, day in [('a', 'failed', 1), ('b', 'completed', 2), ('c', 'cancelled', 2),
                              ('other', 'running', 3)]:
@@ -186,7 +187,7 @@ def test_pipeline_calendar(history):
 
 def test_pipeline_calendar_30_days_across_months(server, tmp_path, monkeypatch):
     from datetime import date, timedelta
-    root = tmp_path / '.santaclaude/pipelines'
+    root = tmp_path / '.santawork/pipelines'
     monkeypatch.setattr(server, 'PIPELINES_DIR', root)
     start = date(2026, 11, 7)
     expected_dates = [(start + timedelta(days=i)).isoformat() for i in range(30)]
@@ -242,7 +243,7 @@ def test_pipeline_paging_and_cache(history, server, monkeypatch):
                                        ('tz_offset', '-721'), ('tz_offset', '841')])
 def test_pipeline_invalid_query(server, key, value):
     handler = Mock(path=f'/api/swarm/pipelines?{key}={value}')
-    server.SantaDashboardHandler.do_GET(handler)
+    server.SantaDashboardHandler._get(handler)
     handler._json.assert_called_once_with(400, {'status': 'error', 'message': 'invalid ' + key})
 
 
@@ -250,11 +251,13 @@ def test_purge(server, monkeypatch):
     import svc_codeindex as ci
     url = '/api/svc/codeindex/purge_stale'
     dispatch = lambda body: server.svc_dispatch('POST', url, body)
-    monkeypatch.setattr(ci, 'read_token', lambda path: '')
-    assert dispatch({})[0] == 503
-    monkeypatch.setattr(ci, 'read_token', lambda path: 'secret')
     rpc = Mock(return_value={'projects': [{'stale': {'x': 2, 'y': 3}, 'deleted_points': 4}]})
     monkeypatch.setattr(ci, 'svc_json', rpc)
+    monkeypatch.setattr(ci, 'read_token', lambda path: '')
+    assert dispatch({})[0] == 200
+    rpc.assert_called_with(ci.CODE_INDEX_URL + '/api/v1/admin/purge_stale', {'dry_run': True}, token='', timeout=120)
+    rpc.reset_mock()
+    monkeypatch.setattr(ci, 'read_token', lambda path: 'secret')
     monkeypatch.setattr(ci, '_cache', {'sentinel': 1})
     epoch = ci._cache_epoch
     for body in [{'worktree_id': '/', 'project_id': 'ok'}, {'project_id': '../bad'}, {'dry_run': 'false'}]:
@@ -272,6 +275,7 @@ def test_purge(server, monkeypatch):
 
 def test_skills(server, tmp_path, monkeypatch):
     import svc_skills as skills
+    monkeypatch.setenv('SANTAWORK_SCAN_HARNESS_SKILLS', '1')
     skills._reset_caches()
     root = tmp_path / '.zcode/skills/example'
     root.mkdir(parents=True)

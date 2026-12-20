@@ -429,7 +429,11 @@ def _cli_bin(cli: str) -> str | None:
 
 
 def _effective_cli(default: str) -> str:
-    return "pi" if default == "maki" and not _cli_bin("maki") and _cli_bin("pi") else default
+    if not _cli_bin(default):
+        other = "pi" if default == "maki" else "maki"
+        if _cli_bin(other):
+            return other
+    return default
 
 
 def boss_policy(no_project: bool = False, cwd: str | os.PathLike | None = None, harness: str = "maki",
@@ -453,7 +457,7 @@ def _boss_context(no_project, cwd, harness, role, *, home=None):
     lang = lang.strip() or "English"
     if lang.lower() == "auto":
         lang = "the same language as the user's message"
-    if isinstance(ctx, dict) and isinstance(ctx.get("text"), str) and "[Human Response Language:" not in ctx["text"]:
+    if isinstance(ctx, dict) and isinstance(ctx.get("text"), str) and ctx.get("text") and "[Human Response Language:" not in ctx["text"]:
         ctx = {**ctx, "text": ctx["text"].rstrip() + f"\n\n[Human Response Language: Reply to the human user in {lang}.]"}
     return ctx
 
@@ -628,6 +632,21 @@ def _prepare_chat_env(cli, *, session_id, model, effort, mcp, perm_mode):
                                             "SANTA_PI_GATEWAY_KEY": provider_gateway.client_token()}
 
 
+def _read_worker_memory_token() -> str:
+    env_tok = os.environ.get("SANTA_WORKER_MEMORY_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    base = svc_common.santawork_home()
+    for name in ("worker-memory.token", "worker-memory-token"):
+        try:
+            tok = (base / name).read_text(encoding="utf-8").strip()
+            if tok:
+                return tok
+        except OSError:
+            continue
+    return ""
+
+
 def _prepare_maki_chat_env(*, session_id: str, model: str, effort: str, mcp: bool,
                            perm_mode: str) -> tuple[str, dict[str, str]]:
     """Build the per-session isolated Maki XDG config tree (parity with cliBackends.ts prepareMakiAgentDir)
@@ -636,7 +655,7 @@ def _prepare_maki_chat_env(*, session_id: str, model: str, effort: str, mcp: boo
     Returns (resolved_model_id, extra_env)."""
     provider, model_id = _chat_provider(model)
     fmt = _api_format(provider) if provider else "anthropic-messages"
-    codec = {"anthropic-messages": "anthropic", "openai-completions": "openai-chat",
+    codec = {"anthropic-messages": "anthropic", "openai-completions": "openai",
              "openai-responses": "openai-responses"}[fmt]
     family = "generic" if codec == "anthropic" else "gpt"
     provider_base_url = _gateway_url(provider) if provider else None
@@ -651,7 +670,16 @@ def _prepare_maki_chat_env(*, session_id: str, model: str, effort: str, mcp: boo
         directory.mkdir(parents=True, exist_ok=True)
         os.chmod(directory, 0o700)
 
-    hosts = list(dict.fromkeys(filter(None, (_host_of(DASHBOARD_URL), _host_of(provider_base_url or "")))))
+    mesh_host = svc_common.services_host()
+    dash_port = urllib.parse.urlparse(DASHBOARD_URL).port or 19898
+    mesh_dash = f"http://{mesh_host}:{dash_port}" if mesh_host and mesh_host not in ("127.0.0.1", "localhost") else ""
+    hosts = list(dict.fromkeys(filter(None, (
+        _host_of(DASHBOARD_URL),
+        _host_of(provider_base_url or ""),
+        _host_of(os.environ.get("SANTAWORK_SERVER_URL", "")),
+        _host_of(os.environ.get("SANTAWORK_URL", "")),
+        _host_of(mesh_dash),
+    ))))
 
     def _write_private(name: str, text: str) -> None:
         path = maki_dir / name
@@ -780,12 +808,7 @@ def _prepare_maki_chat_env(*, session_id: str, model: str, effort: str, mcp: boo
     }
     if provider:
         extra_env["SANTA_MAKI_GATEWAY_KEY"] = provider_gateway.client_token()
-    boss_mem_token = os.environ.get("SANTA_WORKER_MEMORY_TOKEN", "").strip()
-    if not boss_mem_token:
-        try:
-            boss_mem_token = (svc_common.santawork_home() / "worker-memory-token").read_text(encoding="utf-8").strip()
-        except OSError:
-            boss_mem_token = ""
+    boss_mem_token = _read_worker_memory_token()
     if boss_mem_token:
         extra_env["SANTA_WORKER_MEMORY_TOKEN"] = boss_mem_token
     for key in ("SANTA_STUDIO_HOST", "SANTA_WORKER_MEMORY_PORT"):
@@ -1034,7 +1057,7 @@ def _find_transcript_path(session_id: str, cli: str | None = None) -> Path | Non
     if not _is_valid_session_id(session_id):
         return None
     if cli == "maki":
-        return _find_maki_transcript(session_id)
+        return _find_maki_transcript(session_id) or next(Path(CLAUDE_PROJECTS).glob(f"*/{session_id}.jsonl"), None)
     if cli != "pi":
         hit = next(Path(CLAUDE_PROJECTS).glob(f"*/{session_id}.jsonl"), None)
         if hit or cli == "claude":
@@ -1505,10 +1528,7 @@ def _enrich_maki_prompt(prompt: str, saved, *, session_id: str, cwd: str, defer_
         if val is not None:
             env[key] = val
     if not env.get("SANTA_WORKER_MEMORY_TOKEN"):
-        try:
-            tok = (svc_common.santawork_home() / "worker-memory-token").read_text(encoding="utf-8").strip()
-        except OSError:
-            tok = ""
+        tok = _read_worker_memory_token()
         if tok:
             env["SANTA_WORKER_MEMORY_TOKEN"] = tok
     token = uuid.uuid4().hex
@@ -2466,6 +2486,9 @@ def _turn_worker(
                         _bus_emit("rekey", active_sid, new=real_sid)
                         active_sid = real_sid
                 elif _is_replayed_user_event(ev):
+                    if state.cli == "maki":
+                        _ack_maki_input(force=True)
+                        continue
                     if _flush_pending_pi_result() and pi is not None:
                         pi.reset_turn()
                     with _turn_lock:
@@ -2928,7 +2951,7 @@ def handle_get(sub: str, query: dict[str, list[str]]) -> tuple[int, dict[str, An
             except ValueError:
                 before = None
 
-        transcript_path = _find_transcript_path(resolved_sid, chat.get("cli"))
+        transcript_path = _find_transcript_path(resolved_sid, _chat_cli(chat))
         if not transcript_path or not transcript_path.is_file():
             return 200, {
                 "session_id": resolved_sid,
@@ -2981,7 +3004,7 @@ def handle_get(sub: str, query: dict[str, list[str]]) -> tuple[int, dict[str, An
         except ValueError:
             offset = 0
 
-        transcript_path = _find_transcript_path(resolved_sid, reg[resolved_sid].get("cli"))
+        transcript_path = _find_transcript_path(resolved_sid, _chat_cli(reg[resolved_sid]))
         if not transcript_path or not transcript_path.is_file():
             messages: list[dict[str, Any]] = []
             new_end = 0
@@ -3401,10 +3424,16 @@ def handle_post_send(body: dict[str, Any], *, _bus: dict[str, Any] | None = None
             context = _launch_context(chat, active_cli)
             cwd = context["cwd"]
         stdin_bytes = _stdin_bytes(active_cli, prompt, saved, session_id=session_id, cwd=cwd, role=role)
+        cli_is_new = is_new or (
+            active_cli == "maki"
+            and bool(chat.get("cli"))
+            and chat.get("cli") != "maki"
+            and _find_maki_transcript(session_id) is None
+        )
         cmd = _turn_cmd(binary, cli=active_cli, perm_mode=active_perm_mode, context=context, role=role,
                         add_dirs=[str(_uploads_dir(session_id).resolve())] if attachments else [],
                         mcp=active_mcp, effort=active_effort, model=turn_model,
-                        no_project=bool(chat.get("no_project")), cwd=cwd, session_id=session_id, is_new=is_new)
+                        no_project=bool(chat.get("no_project")), cwd=cwd, session_id=session_id, is_new=cli_is_new)
         env = _policy_env(context, harness_env, role, chat.get("mail_sid", session_id))
         if binding is not None:
             _launch_context(chat, active_cli)
@@ -3441,6 +3470,7 @@ def handle_post_send(body: dict[str, Any], *, _bus: dict[str, Any] | None = None
             elif session_id in reg:
                 if _bus is None:
                     reg[session_id].pop("stopped_by_user", None)
+                reg[session_id]["cli"] = active_cli
                 reg[session_id]["cwd"] = cwd
                 if binding is not None:
                     reg[session_id]["project_binding"] = binding

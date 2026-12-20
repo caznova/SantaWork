@@ -212,23 +212,25 @@ class PoolStatsUnitTests(unittest.TestCase):
         self.assertEqual(res["windows"]["24h"]["attempts"], 1)
 
     def test_swarm_native_and_custom_providers_counted_invalid_skipped(self) -> None:
+        long_slug = "p" + "x" * 39  # 40-char max slug allowed by provider_gateway.SLUG
         self.path.write_text("\n".join([
             _make_line(ts_start=self.now - 10, provider="claude", model="sonnet"),
             _make_line(ts_start=self.now - 20, provider="codex", model="gpt-5.4"),
             _make_line(ts_start=self.now - 30, provider="agy", model="gemini-4-argon"),
             _make_line(ts_start=self.now - 40, provider="muse", model="muse-wonder-1.0"),
             _make_line(ts_start=self.now - 50, provider="my-pool_2", model="custom-m"),
+            _make_line(ts_start=self.now - 55, provider=long_slug, model="custom-40"),
             _make_line(ts_start=self.now - 60, provider="", model="no-provider"),
             _make_line(ts_start=self.now - 70, provider="Bad Provider!", model="bad-id"),
             _make_line(ts_start=self.now - 80, provider="UPPER", model="bad-case"),
         ]) + "\n")
         res = svc_pool_stats.pool_stats(self.path, self.now)
-        self.assertEqual(res["ledger"]["lines"], 5)
+        self.assertEqual(res["ledger"]["lines"], 6)
         self.assertEqual(res["ledger"]["skipped_lines"], 3)
         got = {(m["provider"], m["model"]) for m in res["windows"]["24h"]["models"]}
         self.assertEqual(got, {
             ("claude", "sonnet"), ("codex", "gpt-5.4"), ("agy", "gemini-4-argon"),
-            ("muse", "muse-wonder-1.0"), ("my-pool_2", "custom-m"),
+            ("muse", "muse-wonder-1.0"), ("my-pool_2", "custom-m"), (long_slug, "custom-40"),
         })
 
     def test_cache_skips_reparse_when_mtime_and_size_unchanged(self) -> None:

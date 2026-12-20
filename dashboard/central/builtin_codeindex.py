@@ -119,7 +119,13 @@ def _pkg_version(pkg_json: Path, prefix: str) -> str | None:
 
 
 def _tokenize(text: str) -> set:
-    return set(re.findall(r"[a-z0-9]+", text.lower()))
+    low = (text or "").lower()
+    toks = set(re.findall(r"[a-z0-9]+", low))
+    for run in re.findall(r"[\u0e00-\u0e7f]{2,}", low):
+        toks.add(run)
+        if len(run) >= 3:
+            toks.update(run[i:i + 3] for i in range(len(run) - 2))
+    return toks
 
 
 def _gitignore_patterns(root: Path) -> list:
@@ -427,6 +433,7 @@ class BuiltinCodeIndex:
         patterns = _gitignore_patterns(root)
         totals = {"files": 0, "chunks": 0, "symbols": 0, "embedded": 0,
                   "unchanged": 0, "skipped": 0}
+        seen_rels: set[str] = set()
         for dirpath, dirnames, filenames in _os.walk(root):
             if stop_event is not None and stop_event.is_set():
                 return {"status": "stopped", "project_id": project_id, **totals}
@@ -452,6 +459,7 @@ class BuiltinCodeIndex:
                     totals["skipped"] += 1
                     continue
                 text = raw.decode("utf-8", errors="replace")
+                seen_rels.add(rel)
                 stats = self._store_file(project_id, worktree_id, rel, text)
                 totals["files"] += 1
                 totals["chunks"] += stats["chunks"]
@@ -460,6 +468,13 @@ class BuiltinCodeIndex:
                 totals["unchanged"] += stats["unchanged"]
                 if yield_s > 0 and stats["embedded"] > 0:
                     time.sleep(yield_s)
+        with self._db_lock:
+            gone = [r[0] for r in self._con.execute(
+                "SELECT path FROM files WHERE project_id=? AND worktree_id=?",
+                (project_id, worktree_id)).fetchall() if r[0] not in seen_rels]
+        for rel in gone:
+            self._drop_file(project_id, worktree_id, rel)
+        totals["deleted"] = len(gone)
         return {"status": "ok", "project_id": project_id, "worktree_id": worktree_id,
                 "root": str(root), **totals}
 
@@ -578,11 +593,35 @@ class BuiltinCodeIndex:
         return 200, {"status": "ok", "generation": gen[0] if gen else None,
                      "files": files, "project_id": project_id, "worktree_id": worktree_id}
 
-    def _chunk_rows(self, project_id: str) -> list:
+    def _effective_worktree(self, project_id: str, requested_wt: str | None = None) -> str | None:
+        req = str(requested_wt or "").strip()
         with self._db_lock:
-            rows = self._con.execute(
-                "SELECT chunk_key, project_id, worktree_id, path, start_line, end_line, symbol,"
-                " kind, snippet FROM chunks WHERE project_id=?", (project_id,)).fetchall()
+            wts = [r[0] for r in self._con.execute(
+                "SELECT DISTINCT worktree_id FROM chunks WHERE project_id=?", (project_id,)).fetchall()]
+        if not wts:
+            return req or None
+        if len(wts) == 1:
+            return wts[0]
+        if req and req in wts:
+            return req
+        if "local" in wts and self._watched_root(project_id) is not None:
+            return "local"
+        if "main" in wts:
+            return "main"
+        return sorted(wts)[0]
+
+    def _chunk_rows(self, project_id: str, worktree_id: str | None = None) -> list:
+        eff_wt = self._effective_worktree(project_id, worktree_id)
+        with self._db_lock:
+            if eff_wt:
+                rows = self._con.execute(
+                    "SELECT chunk_key, project_id, worktree_id, path, start_line, end_line, symbol,"
+                    " kind, snippet FROM chunks WHERE project_id=? AND worktree_id=?",
+                    (project_id, eff_wt)).fetchall()
+            else:
+                rows = self._con.execute(
+                    "SELECT chunk_key, project_id, worktree_id, path, start_line, end_line, symbol,"
+                    " kind, snippet FROM chunks WHERE project_id=?", (project_id,)).fetchall()
         return [{"chunk_key": r[0], "project_id": r[1], "worktree_id": r[2], "path": r[3],
                  "start_line": r[4], "end_line": r[5], "symbol": r[6], "kind": r[7],
                  "snippet": r[8]} for r in rows]
@@ -590,6 +629,8 @@ class BuiltinCodeIndex:
     def search(self, body: dict) -> tuple:
         body = body or {}
         project_id = str(body.get("project_id") or "")
+        req_wt = str(body.get("worktree_id") or "").strip() or None
+        eff_wt = self._effective_worktree(project_id, req_wt) if project_id else None
         query = str(body.get("query") or "").strip()
         mode_req = str(body.get("mode") or "hybrid")
         if mode_req == "auto":
@@ -604,7 +645,7 @@ class BuiltinCodeIndex:
             limit = max(1, min(int(body.get("limit") or 10), 50))
         except (TypeError, ValueError):
             limit = 10
-        rows = self._chunk_rows(project_id)
+        rows = self._chunk_rows(project_id, eff_wt)
         q_tokens = _tokenize(query)
         scores = {}
         if mode in ("structural", "hybrid"):
@@ -619,7 +660,8 @@ class BuiltinCodeIndex:
                 self._ensure_vectors_current(allow_bg_rebuild=True)
                 hits = self.vectors.search(
                     "code", self.embedder.embed([query], kind="query")[0], limit=max(limit * 4, 20),
-                    filter_fn=lambda meta: meta.get("project_id") == project_id)
+                    filter_fn=lambda meta: meta.get("project_id") == project_id
+                    and (not eff_wt or meta.get("worktree_id") == eff_wt))
                 for item_id, score, _ in hits:
                     if mode == "semantic":
                         scores[item_id] = score
@@ -645,6 +687,8 @@ class BuiltinCodeIndex:
     def symbol_search(self, body: dict) -> tuple:
         body = body or {}
         project_id = str(body.get("project_id") or "")
+        req_wt = str(body.get("worktree_id") or "").strip() or None
+        eff_wt = self._effective_worktree(project_id, req_wt) if project_id else None
         raw_q = str(body.get("name") if body.get("name") is not None else (body.get("query") or "")).strip()
         query = raw_q.lower()
         kind_filter = str(body.get("kind") or "").strip().lower()
@@ -656,10 +700,16 @@ class BuiltinCodeIndex:
         if not project_id or not query:
             return 400, {"error": "project_id and name/query required"}
         with self._db_lock:
-            rows = self._con.execute(
-                "SELECT path, start_line, end_line, symbol, kind FROM chunks"
-                " WHERE project_id=? AND symbol != '' ORDER BY path, start_line",
-                (project_id,)).fetchall()
+            if eff_wt:
+                rows = self._con.execute(
+                    "SELECT path, start_line, end_line, symbol, kind FROM chunks"
+                    " WHERE project_id=? AND worktree_id=? AND symbol != '' ORDER BY path, start_line",
+                    (project_id, eff_wt)).fetchall()
+            else:
+                rows = self._con.execute(
+                    "SELECT path, start_line, end_line, symbol, kind FROM chunks"
+                    " WHERE project_id=? AND symbol != '' ORDER BY path, start_line",
+                    (project_id,)).fetchall()
         results = []
         for r in rows:
             sym_l = r[3].lower()
@@ -898,7 +948,7 @@ class BuiltinCodeIndex:
         except (TypeError, ValueError):
             limit = 50
         pat = re.compile(r"\b" + re.escape(target) + r"\b")
-        rows = self._chunk_rows(project_id)
+        rows = self._chunk_rows(project_id, worktree_id)
         by_file: dict[str, list[dict]] = {}
         for row in rows:
             by_file.setdefault(row["path"], []).append(row)

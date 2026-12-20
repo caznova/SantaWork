@@ -16,7 +16,7 @@ function fixture(t, line, { policy = {}, success = false, signal = false, stall 
   for (const p of [home, path.join(root, 'config'), repo, bin]) fs.mkdirSync(p, { recursive: true });
   const calls = path.join(dir, 'calls.jsonl');
   const rotation = ['m1', 'm2'].map(model => ({ provider, model }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { enabled: ['fast'], fast: { rotation } },
     shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60, ...policy },
   }));
@@ -25,10 +25,10 @@ function fixture(t, line, { policy = {}, success = false, signal = false, stall 
     SANTA_STUDIO_HOST: '127.0.0.1', SANTA_WORKER_MEMORY_PORT: '1', SANTA_SKILL_RESOLVER_PORT: '1' });
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', ...args], { cwd: repo, env, stdio: 'pipe' });
   git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'fixture');
-  fs.writeFileSync(path.join(bin, provider === 'agy' ? 'agy' : 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, provider === 'agy' ? 'agy' : 'maki'), `#!${process.execPath}
 const fs = require('fs');
 if (process.argv[2] === 'models') { console.log('m1-low\\nm2-low'); process.exit(0); }
-const model = process.argv[process.argv.indexOf('--model') + 1];
+const model = (process.argv[process.argv.indexOf('--model') + 1] || '').replace(/^(?:a|9router)\\//, '');
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({model, task:process.env.SANTA_TASK_ID}) + '\\n');
 if (model === 'm1' || model === 'm1-low') {
   ${workerCode ?? `console.error(${JSON.stringify(line)});`}
@@ -38,11 +38,11 @@ if (model === 'm1' || model === 'm1-low') {
 if (!(model.startsWith('m1') && ${stall || cancel})) console.log(JSON.stringify(${provider === 'agy' ? "{event:'result',result:{status:'SUCCESS',response:'PONG\\n**JOB DONE**'}}" : "{type:'result',subtype:'success',is_error:false,result:'PONG\\n**JOB DONE**'}"}));
 `, { mode: 0o755 });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const cooldownFile = path.join(home, '.santaclaude/model-cooldowns.json');
+  const cooldownFile = path.join(home, '.santawork/model-cooldowns.json');
   return {
     cooldownFile,
     recentFailures: () => {
-      const file = path.join(home, '.santaclaude/pinned-recent-failures.json');
+      const file = path.join(home, '.santawork/pinned-recent-failures.json');
       return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).models : {};
     },
     models: () => fs.existsSync(cooldownFile) ? JSON.parse(fs.readFileSync(cooldownFile, 'utf8')).models : {},
@@ -51,7 +51,7 @@ if (!(model.startsWith('m1') && ${stall || cancel})) console.log(JSON.stringify(
       fs.writeFileSync(spec, JSON.stringify({ tasks: [{ id, type: 'llm_worker', prompt: 'Reply PONG', mode: 'fast', effort: 'low', ...taskExtra }] }));
       const result = spawnSync(process.execPath, [CLI, 'run', spec, '--foreground'], { cwd: repo, env, encoding: 'utf8', timeout: 45000 });
       assert.ifError(result.error);
-      const snapshots = fs.readdirSync(path.join(home, '.santaclaude/pipelines')).map(f => JSON.parse(fs.readFileSync(path.join(home, '.santaclaude/pipelines', f), 'utf8')));
+      const snapshots = fs.readdirSync(path.join(home, '.santawork/pipelines')).map(f => JSON.parse(fs.readFileSync(path.join(home, '.santawork/pipelines', f), 'utf8')));
       const task = snapshots.flatMap(p => p.tasks || []).find(task => task.id === id);
       return { status: result.status, output: result.stdout + result.stderr, log: task.live_log.join('\n'),
         calls: fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse).filter(c => c.task === id).map(c => c.model) };

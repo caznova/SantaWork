@@ -551,3 +551,131 @@ def test_mesh_master_forwarding_and_promotion(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_vector_store_replace_collection_and_corrupt_dim_resilience(tmp_path):
+    from dashboard.central.vector_store import VectorStore
+    vs = VectorStore(tmp_path / "vs.db")
+    vs.replace_collection("col", [
+        ("a", np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32), {"k": "a"}),
+        ("b", np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32), {"k": "b"}),
+    ], "test-model", 4)
+    assert vs.collection_signature("col") == ("test-model", 4)
+    with vs._lock:
+        vs._con.execute(
+            "INSERT INTO vectors (collection, item_id, vector, metadata_json, updated_at) VALUES (?, ?, ?, '{}', 1.0)",
+            ("col", "empty_blob", b""),
+        )
+        vs._con.execute(
+            "INSERT INTO vectors (collection, item_id, vector, metadata_json, updated_at) VALUES (?, ?, ?, '{}', 1.0)",
+            ("col", "wrong_dim", np.ones(7, dtype=np.float32).tobytes()),
+        )
+        vs._con.commit()
+        vs._dirty("col")
+    hits = vs.search("col", np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32), limit=5)
+    assert [h[0] for h in hits] == ["a", "b"]
+
+
+def test_thai_lexical_recall_skills_inventory_and_codeindex_worktrees(tmp_path):
+    from dashboard.central.codeindex_watcher import CodeIndexWatcher, PROJECT_ALIASES, _project_id
+
+    assert PROJECT_ALIASES == {}
+    assert _project_id(Path("/tmp/My-Sample.Project")) == "my-sample_project"
+    assert _project_id(Path("/tmp/My Sample.Project")) == "my_sample_project"
+
+    class _Embed:
+        model_id = "hash-test"
+        dim = 64
+
+        def embed(self, texts, kind="passage"):
+            return hash_embed(texts, dim=64)
+
+        def ensure_loaded(self):
+            pass
+
+        def unload(self):
+            pass
+
+        def status(self):
+            return {"loaded": True}
+
+    mgr = CentralServicesManager(tmp_path / "central_state", embedder=_Embed())
+    try:
+        # 1) Thai lexical recall in BuiltinMemory
+        c1, r1 = mgr.memory.remember({"text": "ระบบจัดการฐานข้อมูลกลางสำหรับทีม", "origin": "human"})
+        assert c1 == 200 and r1["status"] == "approved"
+        c2, rec = mgr.memory.recall({"query": "จัดการฐานข้อมูล"})
+        assert c2 == 200 and any("ฐานข้อมูล" in m["text"] for m in rec["memories"])
+
+        # 2) BuiltinSkills inventory contract + Thai keyword matching
+        c_l, _ = mgr.skills.learn({
+            "skill_id": "thai-helper",
+            "skill_md": "---\nname: thai-helper\ndescription: คู่มือตรวจสอบความปลอดภัยระบบ\n---\nรายละเอียด",
+        })
+        assert c_l == 200
+        c_inv, inv = mgr.skills.inventory()
+        assert c_inv == 200
+        assert inv["client_id"] == "santawork" and inv["generation"] == 1
+        assert len(inv["skills"][0]["sha256"]) == 64
+        c_res, resolved = mgr.skills.resolve("ตรวจสอบความปลอดภัย")
+        assert c_res == 200 and any(s["id"] == "thai-helper" for s in resolved["skills"])
+
+        # 3) BuiltinCodeIndex deleted-file cleanup + worktree isolation
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "keep.py").write_text("def shared_fn():\n    return 'local_v1'\n", encoding="utf-8")
+        (repo / "gone.py").write_text("def removed_symbol():\n    return 1\n", encoding="utf-8")
+        st1 = mgr.codeindex.index_local_project("demo_proj", str(repo), worktree_id="local")
+        assert st1["status"] == "ok" and st1["files"] == 2
+        (repo / "gone.py").unlink()
+        st2 = mgr.codeindex.index_local_project("demo_proj", str(repo), worktree_id="local")
+        assert st2["deleted"] == 1
+        _, sym_gone = mgr.codeindex.symbol_search({"project_id": "demo_proj", "query": "removed_symbol"})
+        assert sym_gone["results"] == []
+
+        # Push a second worktree ("peer-node") with same file/symbol; queries must isolate per worktree
+        _, b = mgr.codeindex.sync_begin({"project_id": "demo_proj", "worktree_id": "peer-node"})
+        gen = b["generation"]
+        other_src = "def shared_fn():\n    return 'peer_v2'\n"
+        mgr.codeindex.sync_files({"generation": gen, "files": [{
+            "path": "keep.py",
+            "sha256": hashlib.sha256(other_src.encode()).hexdigest(),
+            "content_b64": base64.b64encode(other_src.encode()).decode(),
+        }]})
+        mgr.codeindex.sync_commit({"generation": gen, "manifest": {
+            "files": {"keep.py": hashlib.sha256(other_src.encode()).hexdigest()},
+        }})
+        _, hit_peer = mgr.codeindex.search({"project_id": "demo_proj", "worktree_id": "peer-node", "query": "peer_v2", "mode": "structural"})
+        assert hit_peer["results"] and "peer_v2" in hit_peer["results"][0]["snippet"]
+        _, sym_peer = mgr.codeindex.symbol_search({"project_id": "demo_proj", "worktree_id": "peer-node", "name": "shared_fn"})
+        assert len(sym_peer["results"]) == 1
+
+        # 4) CodeIndexWatcher._host_worktree_id reads mesh.json node_id / code-index/host.json
+        (tmp_path / "central_state" / "mesh.json").write_text(json.dumps({"node_id": "worker-node-2"}), encoding="utf-8")
+        assert mgr.watcher._host_worktree_id() == "worker-node-2"
+    finally:
+        mgr.watcher.stop()
+
+
+def test_router_forward_preserves_multi_value_query_params(tmp_path, monkeypatch):
+    import httpx
+    mgr = CentralServicesManager(tmp_path / "fwd_state")
+    mgr.watcher.stop()
+    mgr.configure_mesh_routing(False, "http://127.0.0.1:19999", "tok-1")
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_request(method, url, *, params=None, **kwargs):
+        captured["params"] = params
+        return _Resp()
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    code, res = mgr.handle_http("worker-memory", "GET", "v1/memories", {"tag": ["alpha", "beta"], "limit": "5"}, None, {})
+    assert code == 200 and res == {"ok": True}
+    assert ("tag", "alpha") in captured["params"] and ("tag", "beta") in captured["params"]
+    assert ("limit", "5") in captured["params"]

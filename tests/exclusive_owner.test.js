@@ -18,7 +18,7 @@ function fixture(t, type, blocked = false, monitor = false) {
   const file = name => path.join(home, name), has = name => fs.existsSync(file(name));
   const read = name => JSON.parse(fs.readFileSync(file(name), 'utf8'));
   const rotation = [{ provider: 'a', model: 'stub', weight: 1 }];
-  fs.writeFileSync(path.join(dir, 'config/santaclaude.json'), JSON.stringify({ mode_routes: { fast: { rotation } }, shared_pool: { rotation } }));
+  fs.writeFileSync(path.join(dir, 'config/santawork.json'), JSON.stringify({ mode_routes: { fast: { rotation } }, shared_pool: { rotation } }));
   const reader = path.join(dir, 'initially-missing-reader');
   if (blocked === 'malformed') fs.symlinkSync('/usr/bin/true', reader);
   function restoreScanner() {
@@ -31,7 +31,7 @@ function fixture(t, type, blocked = false, monitor = false) {
   for (const args of [['init', '-q'], ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'initial', '--allow-empty']]) {
     const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr);
   }
-  const leaf = path.join(dir, 'leaf.cjs'), worker = path.join(bin, 'claude'), observe = path.join(dir, 'observe.cjs');
+  const leaf = path.join(dir, 'leaf.cjs'), worker = path.join(bin, 'maki'), observe = path.join(dir, 'observe.cjs');
   fs.writeFileSync(leaf, `const fs=require('fs'),p=process.env.HOME+'/';
 fs.writeFileSync(p+'leaf.pid',String(process.pid));fs.writeFileSync(p+'owner',JSON.stringify(process.env.SANTA_TASK_OWNER||null));
 process.on('SIGTERM',()=>fs.writeFileSync(p+'term',String(Date.now())));
@@ -86,7 +86,7 @@ process.on('SIGTERM',()=>{fs.writeFileSync(p+'monitor.term','true');process.exit
     const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
     children.push({ child, closed }); return child;
   }
-  return { file, has, read, run, holder, next, restoreScanner, startMonitor, lock: file('.santaclaude/locks/exclusive-deploy') };
+  return { file, has, read, run, holder, next, restoreScanner, startMonitor, lock: file('.santawork/locks/exclusive-deploy') };
 }
 for (const type of ['script_only', 'llm_worker']) test(`${type}: short holder's unsampled detached tool dies before same-key successor`, { timeout: 35000 }, async t => {
   const f = fixture(t, type), r = f.run('fasttool', [f.holder, f.next]);

@@ -255,6 +255,29 @@ def test_fallback_to_claude_settings(env):
         _sync(env)
 
 
+def test_explicit_home_resolves_provider_secrets_when_santawork_home_unset(tmp_path, monkeypatch):
+    monkeypatch.delenv("SANTAWORK_HOME", raising=False)
+    monkeypatch.delenv("SANTACLAUDE_HOME", raising=False)
+    custom_home = tmp_path / "custom_home"
+    (custom_home / ".santawork").mkdir(parents=True)
+    (custom_home / ".santawork" / "provider-secrets.json").write_text(
+        json.dumps({"providers": {"acme": {"api_key": SECRET_B}}}),
+        encoding="utf-8",
+    )
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"custom_providers": [
+        {"id": "acme", "name": "Acme", "api_format": "anthropic-messages",
+         "base_url": "https://acme.example.com", "models": ["claude-acme-1"]},
+    ]}), encoding="utf-8")
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi_custom"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg_custom"))
+
+    res = cli_model_sync.sync_cli_models(config_path=cfg, home=custom_home)
+    assert res["status"] == "ok" and res["providers"] == ["acme"]
+    pi_key = json.loads((tmp_path / "pi_custom" / "models.json").read_text())["providers"]["acme"]["apiKey"]
+    assert _run_key(pi_key) == SECRET_B
+
+
 @pytest.mark.skipif(not MAKI.exists(), reason="maki binary not installed")
 def test_maki_binary_lists_only_active_models(env):
     _sync(env, targets=["maki"])

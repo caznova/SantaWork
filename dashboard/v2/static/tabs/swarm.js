@@ -87,7 +87,7 @@ function harnessBadge(hId, prefix = "") {
 
 function cliBadge(cli, kind) {
   if (kind === "script") cli = "script";
-  else if (!["pi", "claude", "maki", "agy", "muse"].includes(cli)) return null;
+  else if (!["pi", "claude", "codex", "maki", "agy", "muse"].includes(cli)) return null;
   return h("span", { class: "sw-cli-badge mono", "data-cli": cli, title: "Worker execution CLI: " + cli,
     text: cli === "script" ? "sh" : "CLI: " + cli });
 }

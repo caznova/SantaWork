@@ -12,11 +12,12 @@ const tmp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const home = tmp('empty-home-'), root = tmp('empty-root-'), bin = tmp('empty-bin-');
 fs.mkdirSync(path.join(root, 'config'));
 const rotation = ['astra-empty', 'good'].map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
 }));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+case "$m" in
   astra-empty)
     echo '[claude-code:unrecognized_model] model "astra-empty" is not a known Claude model' >&2
     echo '{"type":"system","subtype":"init","session_id":"s1","model":"astra-empty"}'
@@ -37,7 +38,7 @@ const DIST = path.join(__dirname, '..', 'mods/claude-mod', 'dist');
 const { SupervisorBridge } = require(path.join(DIST, 'supervisor', 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'supervisor', 'dagRunner.js'));
 const { StreamJsonLog } = require(path.join(DIST, 'supervisor', 'workerOutput.js'));
-const ledger = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const ledger = path.join(home, '.santawork', 'model-attempts.jsonl');
 const task = () => ({ id: 'one', title: 'one', type: 'llm_worker', prompt: 'Reply with exactly: PONG', scope: [],
   dependsOn: [], status: 'pending', liveLog: [], modelBadge: { provider: 'a', model: 'astra-empty', effort: 'low', backend: '9router' } });
 const pipeline = t => ({ pipelineId: `pipe_empty_${Math.random().toString(36).slice(2)}`, name: 'empty',

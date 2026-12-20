@@ -18,10 +18,10 @@ function fixture(t) {
   git(repo, 'init', '-q');
   git(repo, 'commit', '-q', '--allow-empty', '-m', 'initial');
   const rotation = [{ provider: 'a', model: 'stub', weight: 1 }];
-  fs.writeFileSync(path.join(dir, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(dir, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 10 },
   }));
-  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, 'maki'), `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), cp = require('node:child_process');
 const id = process.env.SANTA_TASK_ID, home = process.env.HOME;
 const prompt = fs.readFileSync(0, 'utf8');
@@ -45,7 +45,7 @@ console.log(JSON.stringify({type:'result', subtype:'success', is_error:false, re
     return r.stdout + r.stderr;
   };
   const setSpec = tasks => fs.writeFileSync(spec, JSON.stringify({ name: 'resume-test', mode: 'fast', tasks }));
-  const stateDir = path.join(home, '.santaclaude/pipelines');
+  const stateDir = path.join(home, '.santawork/pipelines');
   const states = () => fs.existsSync(stateDir) ? fs.readdirSync(stateDir).filter(n => n.endsWith('.json'))
     .map(n => JSON.parse(fs.readFileSync(path.join(stateDir, n)))) : [];
   const run = (...args) => cli('run', spec, '--foreground', ...args);
@@ -131,7 +131,7 @@ test('R1 legacy cwd is canonicalized and missing source repository refuses close
   const f = fixture(t), sub = path.join(f.repo, 'sub'); fs.mkdirSync(sub);
   f.previous([{ id: 'a', status: 'completed' }]);
   f.setSpec([script('a', 'echo BAD > "$HOME/launched"')]);
-  const file = path.join(f.home, '.santaclaude/pipelines/pipe_previous.json');
+  const file = path.join(f.home, '.santawork/pipelines/pipe_previous.json');
   const previous = JSON.parse(fs.readFileSync(file));
   const wrong = path.join(f.dir, 'wrong'); fs.mkdirSync(wrong);
   git(wrong, 'init', '-q'); git(wrong, 'commit', '-q', '--allow-empty', '-m', 'other');
@@ -216,7 +216,7 @@ test('T3 resume skips completed a, continues b, then runs c and exposes ancestry
   f.previous([{ id: 'a', status: 'completed', live_log: ['done'] },
     { id: 'b', status: 'failed', live_log: ['old detail', 'Aborted: old runner stopped'] },
     { id: 'c', status: 'failed', live_log: ['upstream failed'] }]);
-  const oldLog = path.join(f.home, '.santaclaude/runs/pipe_previous/b.log');
+  const oldLog = path.join(f.home, '.santawork/runs/pipe_previous/b.log');
   fs.mkdirSync(path.dirname(oldLog), { recursive: true }); fs.writeFileSync(oldLog, 'DO_NOT_INLINE_OLD_LOG');
   f.setSpec([script('a', 'echo BAD >> "$HOME/order"'), worker('b', { dependsOn: ['a'], continueWorktree: false }),
     script('c', 'echo c >> "$HOME/order"', { dependsOn: ['b'] })]);
@@ -356,7 +356,7 @@ test('handoff is bounded to 60 lines and 15 commits with a long previous outcome
 
 test('detached resume can consume an existing previous state older than the pruning TTL', t => {
   const f = fixture(t); f.previous([{ id: 'a', status: 'completed' }]);
-  const previous = path.join(f.home, '.santaclaude/pipelines/pipe_previous.json');
+  const previous = path.join(f.home, '.santawork/pipelines/pipe_previous.json');
   const old = new Date(Date.now() - 25 * 3600_000); fs.utimesSync(previous, old, old);
   f.setSpec([script('a', 'echo BAD >> "$HOME/order"')]);
   const receipt = f.cli('run', f.spec, '--resume', 'pipe_previous');

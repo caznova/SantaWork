@@ -429,7 +429,9 @@ test('Dashboard Chat attaches once and keeps Boss features without duplicating d
   await emit('agent_settled'); assert.equal(fs.existsSync(spool), false);
 });
 
-test('Pi RPC: discovers installed commands, receives footer status, executes a real bash turn and publishes events', async t => {
+test('Pi RPC: discovers installed commands, receives footer status, executes a real bash turn and publishes events', {
+  skip: require('node:child_process').spawnSync('which', ['pi']).status !== 0 && 'pi binary not on PATH',
+}, async t => {
   const { home, cwd, agent, env, install } = fixture(t), cli = configureCore(env);
   const command = `node "${cli}" status`;
   const { calls, url } = await services(t, env, (body, res) => {

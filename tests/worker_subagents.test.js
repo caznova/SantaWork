@@ -12,7 +12,7 @@ test('Claude worker scopes foreground subagents without changing user settings o
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'subagent-launch-'));
   try {
     const launch = workerLaunch({ id: 'probe', prompt: 'Write a file' }, 'pipe_probe', home,
-      { provider: 'cc', model: 'cc/claude-haiku-5-5', effort: 'low' }, '', '', null, 'run_probe', { home });
+      { provider: 'claude', model: 'claude-sonnet-4-6', effort: 'low' }, '', '', null, 'run_probe', { home });
     const flag = name => launch.args[launch.args.indexOf(name) + 1];
     assert.ok(launch.args.includes('--settings'), 'worker must install its launch-local subagent guard');
     assert.equal(flag('--permission-mode'), 'bypassPermissions');
@@ -55,7 +55,7 @@ test('Claude worker scopes foreground subagents without changing user settings o
 test('Claude worker applies an opt-in max-turns cap from task or environment', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-max-turns-'));
   const original = process.env.SANTA_WORKER_MAX_TURNS;
-  const model = { provider: 'cc', model: 'cc/claude-haiku-5-5', effort: 'low' };
+  const model = { provider: 'claude', model: 'claude-sonnet-4-6', effort: 'low' };
   const launch = task => workerLaunch(task, 'pipe_probe', home, model, '', '', null, 'run_probe', { home });
   try {
     delete process.env.SANTA_WORKER_MAX_TURNS;

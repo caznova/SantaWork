@@ -9,7 +9,7 @@ function signalFixture(signal, consumed, unlinkError = false, signalAt = 'unlink
   const f = fixture();
   f.env.SANTA_RUNNER_HANDOFF_TIMEOUT_MS = '10000';
   const woke = path.join(f.dir, 'woke');
-  fs.writeFileSync(path.join(f.dir, 'bin/claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(f.dir, 'bin/maki'), `#!${process.execPath}
 const fs = require('node:fs');
 fs.readFileSync(0);
 fs.appendFileSync(${JSON.stringify(f.worker)}, process.pid + '\\n');
@@ -103,7 +103,7 @@ for (const [label, signal, consumed, code, unlinkError = false, signalAt = 'unli
       assert.equal(result.code, code, 'launcher exit must reflect consumption, not just signal');
       assert.equal(result.signal, null);
       if (signalAt === 'ack-poll') assert.match(result.output, /ACK_PROBE signal sent before ACK poll returned/);
-      const log = path.join(f.home, '.santaclaude/runs', `${initial.pipelineId}.log`);
+      const log = path.join(f.home, '.santawork/runs', `${initial.pipelineId}.log`);
       if (consumed) {
         assert.match(stdout, /Swarm launched in the background/);
         assert.ok(stdout.includes(`[${initial.pipelineId}]`));

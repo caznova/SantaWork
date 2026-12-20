@@ -1,4 +1,4 @@
-// Provider usage/quota limit cooldowns (~/.santaclaude/model-cooldowns.json, real code via mods/claude-mod/dist,
+// Provider usage/quota limit cooldowns (~/.santawork/model-cooldowns.json, real code via mods/claude-mod/dist,
 // `claude` is a stub on PATH). When a worker hits a multi-hour provider quota/usage limit, bench that model
 // from every pool across all runner processes until its reset time (+60s grace) or default cooldown.
 const test = require('node:test');
@@ -19,7 +19,7 @@ const rot = [
   { provider: 'a', model: 'limited', weight: 90 },
   { provider: 'a', model: 'good', weight: 10 },
 ];
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation: rot } },
   shared_pool: { rotation: rot },
   engine_policy: { step_timeout_seconds: 60 },
@@ -40,16 +40,17 @@ const assistantLimitLine = JSON.stringify({
   type: 'assistant',
   message: { content: [{ type: 'text', text: E2E_API_ERROR_TEXT }] },
 });
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-printf '{"task":"%s","flag1":"%s","flag2":"%s","model":"%s"}\\n' "$SANTA_TASK_ID" "$1" "$2" "$3" >> "${argsLog}"
-case "$3" in
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+printf '{"task":"%s","flag1":"%s","flag2":"%s","model":"%s"}\\n' "$SANTA_TASK_ID" "$1" "$2" "$m" >> "${argsLog}"
+case "$m" in
   limited)
     cat << 'EOF'
 ${assistantLimitLine}
 EOF
     exit 1 ;;
   *)
-    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '$3'"}]}}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done by '"$m"'"}]}}'
     echo '{"type":"result","subtype":"success","is_error":false,"result":"done\\\\n**JOB DONE**"}'
     exit 0 ;;
 esac
@@ -66,8 +67,8 @@ const { ModelRouter } = require(path.join(DIST, 'modelRouter.js'));
 const { SupervisorBridge } = require(path.join(DIST, 'supervisorBridge.js'));
 const { DAGPipelineRunner } = require(path.join(DIST, 'dagRunner.js'));
 
-const COOLDOWNS_FILE = path.join(home, '.santaclaude', 'model-cooldowns.json');
-const LEDGER_FILE = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const COOLDOWNS_FILE = path.join(home, '.santawork', 'model-cooldowns.json');
+const LEDGER_FILE = path.join(home, '.santawork', 'model-attempts.jsonl');
 
 test('(a) detectUsageLimit parses real 1308 usage limit reset in local time + 60s grace and ignores transient 429', () => {
   // Fixed now: 2026-10-17 16:22:00 local time (roughly 1h17m before 17:39:28 local)
@@ -110,7 +111,7 @@ test('(a) detectUsageLimit parses real 1308 usage limit reset in local time + 60
 
 test('(b) ModelRouter with X,Y,Z: benching X excludes it from both pools, next() & failover(), expires after until, falls back when all benched, tolerates corrupt file', () => {
   const dir = tmp('cd-router-');
-  const cfgPath = path.join(dir, 'santaclaude.json');
+  const cfgPath = path.join(dir, 'santawork.json');
   const poolCfg = [
     { provider: 'a', model: 'X', weight: 80 },
     { provider: 'a', model: 'Y', weight: 10 },
@@ -206,7 +207,7 @@ test('(c) end-to-end DAGPipelineRunner: task 1 hits usage limit on `limited`, be
   assert.strictEqual(p.tasks[0].status, 'completed');
   assert.strictEqual(p.tasks[1].status, 'completed');
 
-  // Verify ~/.santaclaude/model-cooldowns.json contract
+  // Verify ~/.santawork/model-cooldowns.json contract
   assert.ok(fs.existsSync(COOLDOWNS_FILE), 'model-cooldowns.json must exist');
   const cdRaw = fs.readFileSync(COOLDOWNS_FILE, 'utf8');
   const cdData = JSON.parse(cdRaw);
@@ -337,7 +338,7 @@ test('(f) agy quota stderr benches base pool entry and task 2 skips every opus e
     { provider: 'a', model: 'good' },
   ];
   fs.mkdirSync(path.join(testRoot, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(testRoot, 'config', 'santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(testRoot, 'config', 'santawork.json'), JSON.stringify({
     mode_routes: { enabled: ['fast', 'pinned'], fast: { rotation: agyRotation } },
     engine_policy: { step_timeout_seconds: 60 },
   }));
@@ -362,8 +363,8 @@ printf '%s\\n' '{"event":"init","conversation_id":"test","init":{"model":"'"$m"'
 printf '%s\\n' '{"event":"result","result":{"status":"SUCCESS","response":"done"}}'
 exit 0
 `, { mode: 0o755 });
-  fs.writeFileSync(path.join(testBin, 'claude'), `#!/bin/sh
-m="$3"
+  fs.writeFileSync(path.join(testBin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
 printf '%s:a:%s\\n' "$SANTA_TASK_ID" "$m" >> "${callLog}"
 printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}'
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
@@ -392,7 +393,7 @@ exit 0
     assert.strictEqual(await runner.executePipeline(p, repoDir), true);
     assert.strictEqual(p.tasks[0].status, 'completed');
     assert.strictEqual(p.tasks[1].status, 'completed');
-    const cooldownFile = path.join(testHome, '.santaclaude', 'model-cooldowns.json');
+    const cooldownFile = path.join(testHome, '.santawork', 'model-cooldowns.json');
     const cooldownData = JSON.parse(fs.readFileSync(cooldownFile, 'utf8'));
     const calls = fs.readFileSync(callLog, 'utf8').trim().split('\n');
     const launched = calls.find(c => c.startsWith('task1:agy:claude-opus-5-5-'))?.split(':')[2];
@@ -417,7 +418,7 @@ exit 0
 
 test('(g) base agy pool entries stay excluded for variant and base attempt badges', () => {
   const dir = tmp('cd-agy-router-');
-  const cfgPath = path.join(dir, 'santaclaude.json');
+  const cfgPath = path.join(dir, 'santawork.json');
   const rotation = [
     { provider: 'agy', model: 'claude-opus-5-5' },
     { provider: 'agy', model: 'gemini-4-argon' },

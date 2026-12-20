@@ -133,62 +133,50 @@ class PoolTests(unittest.TestCase):
 fast  (20/40/40, low):
   1. [a/gemini-3.8-flash] effort=low
   2. [a/glm-5.3-flash] effort=low  ◀ next
-normal (40/40/10/10, medium):
-  1. [a/glm-5.3-flash] effort=medium
-  2. [a/grok-4.7] effort=medium  ◀ next
 """
 
     def test_next_pick_is_fast_only(self) -> None:
-        # a weighted random draw has no upcoming pick, so normal must never show a stale or invented one
-        self.assertEqual(srv.parse_next_picks(self.POOL_OUT), {"fast": "glm-5.3-flash", "normal": None})
+        self.assertEqual(srv.parse_next_picks(self.POOL_OUT), {"fast": "glm-5.3-flash"})
 
-    def test_pinned_section_does_not_leak_into_normal_pick(self) -> None:
-        # `santa pool` prints a third section; its ◀ next must never leak into fast or normal
-        out = self.POOL_OUT + """pinned (45/35, high):
+    def test_pinned_section_does_not_leak_into_fast_pick(self) -> None:
+        # `santa pool` prints a pinned section; its cards must never leak into fast
+        out = self.POOL_OUT + """pinned (cards):
   1. [agy/claude-opus-5-5-high] effort=high  ◀ next
   2. [agy/gemini-4-argon-high] effort=high
 """
-        self.assertEqual(srv.parse_next_picks(out), {"fast": "glm-5.3-flash", "normal": None})
+        self.assertEqual(srv.parse_next_picks(out), {"fast": "glm-5.3-flash"})
 
     def test_next_pick_keeps_1m_suffix_and_slashes(self) -> None:
         # old code cut at the first "]" → "gpt-6-sol[1m", which matched no pool model → swarm chip showed "?"
         out = """fast  (40/10, low):
   1. [a/zai/glm-5.3] effort=low  ◀ next
   2. [a/gpt-5.6-luna[1m]] effort=low
-normal (20/20, medium)  50% · 50%:
-  1. [a/gpt-6-sol[1m]] effort=medium
-  2. [a/mimo-v2.6-pro] effort=medium
 """
         picks = srv.parse_next_picks(out)
-        self.assertEqual(picks, {"fast": "zai/glm-5.3", "normal": None})
-        cfg = {"mode_routes": {"fast": {"rotation": [{"provider": "a", "model": "zai/glm-5.3", "effort": "low"}]}},
-               "shared_pool": {"rotation": [{"provider": "a", "model": "gpt-6-sol[1m]", "weight": 20},
-                                            {"provider": "a", "model": "mimo-v2.6-pro", "weight": 20}]}}
+        self.assertEqual(picks, {"fast": "zai/glm-5.3"})
+        cfg = {"mode_routes": {"fast": {"rotation": [
+            {"provider": "a", "model": "zai/glm-5.3", "effort": "low"},
+            {"provider": "a", "model": "gpt-5.6-luna[1m]", "effort": "low"},
+        ]}}}
         pools = {p["name"]: p for p in srv.get_model_pools(cfg, picks)}
         self.assertEqual([m["model"] for m in pools["fast"]["models"] if m["next"]], ["a/zai/glm-5.3"])
-        self.assertEqual([m["model"] for m in pools["normal"]["models"] if m["next"]], [])  # never a fake next
 
-    def test_all_pools_listed_and_sorted_by_weight(self) -> None:
+    def test_fast_pool_listed_in_config_order_with_equal_turns(self) -> None:
         cfg = {
             "mode_routes": {"fast": {"rotation": [
                 {"provider": "a", "model": "gemini", "effort": "low"}, {"provider": "a", "model": "glm", "effort": "low"}]}},
-            "shared_pool": {"rotation": [{"provider": "a", "model": "grok", "weight": 10}, {"provider": "a", "model": "mimo", "weight": 40}]},
         }
-        pools = {p["name"]: p for p in srv.get_model_pools(cfg, {"fast": "glm", "normal": "grok"})}
-        self.assertEqual(list(pools), ["fast", "normal"])
-        # fast is equal turns: config order, no weight sorting, and only fast can carry the next pick
+        pools = {p["name"]: p for p in srv.get_model_pools(cfg, {"fast": "glm"})}
+        self.assertEqual(list(pools), ["fast"])
+        # fast is equal turns: config order, no weight sorting, and carries the next pick
         self.assertEqual([m["model"] for m in pools["fast"]["models"]], ["a/gemini", "a/glm"])
         self.assertEqual([m["weight"] for m in pools["fast"]["models"]], [1, 1])
         self.assertEqual([m["share"] for m in pools["fast"]["models"]], [50, 50])
         self.assertTrue(pools["fast"]["models"][1]["next"])
-        # normal keeps its weights and sorts by them; its next is never set
-        self.assertEqual([m["model"] for m in pools["normal"]["models"]], ["a/mimo", "a/grok"])
-        self.assertEqual([m["share"] for m in pools["normal"]["models"]], [80, 20])
-        self.assertFalse(any(m["next"] for m in pools["normal"]["models"]))
 
 
 class CliCatalogTests(unittest.TestCase):
-    """The pool editor lists agy / muse models next to the 9router ones, each tagged with the provider the pool needs."""
+    """The pool editor lists agy / muse / claude / codex models next to the gateway ones, each tagged with its provider."""
 
     def setUp(self) -> None:
         self.dir = tempfile.TemporaryDirectory()
@@ -203,7 +191,7 @@ class CliCatalogTests(unittest.TestCase):
         self.muse.chmod(0o755)
         self.cfg = d / "santaclaude.json"
         self.cfg.write_text('{"mode_routes": {"fast": {"rotation": [{"provider": "agy", "model": "gemini-3.1-pro-low", "weight": 1},'
-                            ' {"provider": "a", "model": "glm-5.3-flash", "weight": 1}]}}, "shared_pool": {"rotation": []}}')
+                            ' {"provider": "a", "model": "glm-5.3-flash", "weight": 1}]}}}')
         self.saved = (srv._cli_path, srv.CONFIG_PATH)
         srv.CONFIG_PATH = self.cfg
 
@@ -212,9 +200,9 @@ class CliCatalogTests(unittest.TestCase):
         self.dir.cleanup()
 
     def test_agy_models_muse_known_and_pool_entries_listed_with_their_provider(self) -> None:
-        srv._cli_path = lambda n: str({"agy": self.agy, "muse": self.muse}[n])
+        srv._cli_path = lambda n, cfg=None: {"agy": str(self.agy), "muse": str(self.muse)}.get(n)
         models, errors = srv.cli_catalog()
-        self.assertEqual(errors, [])
+        self.assertEqual(errors, ["claude: not installed", "codex: not installed"])
         muse = [("muse", f"{m}-{e}") for m in ("muse-spark-1.3", "muse-wonder-1.0")
                 for e in ("high", "low", "max", "medium", "xhigh")]   # one entry per effort, sorted by id
         self.assertEqual([(m["pool_provider"], m["model"]) for m in models],
@@ -225,10 +213,12 @@ class CliCatalogTests(unittest.TestCase):
         self.assertEqual(labels["muse-wonder-1.0-xhigh"], "muse-wonder-1.0 (Xhigh)")
 
     def test_missing_clis_are_reported_and_pool_entries_still_listed(self) -> None:
-        srv._cli_path = lambda n: None
+        srv._cli_path = lambda n, cfg=None: None
         models, errors = srv.cli_catalog()
-        self.assertEqual(errors, ["agy: not installed", "muse: not installed"])
-        self.assertEqual([(m["pool_provider"], m["model"]) for m in models], [("agy", "gemini-3.1-pro-low")])
+        self.assertEqual(errors, ["agy: not installed", "muse: not installed", "claude: not installed", "codex: not installed"])
+        muse = [("muse", f"{m}-{e}") for m in ("muse-spark-1.3", "muse-wonder-1.0")
+                for e in ("high", "low", "max", "medium", "xhigh")]
+        self.assertEqual([(m["pool_provider"], m["model"]) for m in models], [("agy", "gemini-3.1-pro-low"), *muse])
 
 
 class OriginGuardTests(unittest.TestCase):
@@ -529,7 +519,7 @@ class WorkerLivenessTests(unittest.TestCase):
         self.assertEqual(srv.worker_agent_id("d43e5dae-xxxx", "branches"), "d43e5dae:w-branch")  # hook slices to 8
 
     def test_only_running_pipeline_workers_are_live(self) -> None:
-        pf = Path(_tmp_home.name) / ".santaclaude" / "active_pipeline.json"
+        pf = Path(_tmp_home.name) / ".santawork" / "active_pipeline.json"
         pf.parent.mkdir(parents=True, exist_ok=True)
         pf.write_text(srv.json.dumps({"session_id": "d43e5dae-xxxx", "status": "running", "tasks": [
             {"id": "run1", "status": "running"}, {"id": "done1", "status": "completed"}]}))
@@ -629,7 +619,7 @@ class ConcurrentPipelinesTests(unittest.TestCase):
         cls.httpd.server_close()
 
     def setUp(self) -> None:
-        self.home = Path(_tmp_home.name) / ".santaclaude"
+        self.home = Path(_tmp_home.name) / ".santawork"
         self.dir = self.home / "pipelines"
         self._clean()
         self.addCleanup(self._clean)
@@ -656,7 +646,8 @@ class ConcurrentPipelinesTests(unittest.TestCase):
 
     def test_static_files_always_revalidate(self) -> None:
         # without it the browser kept a heuristically-cached old JS next to the new index.html
-        for path in ("/", "/app.js", "/tabs/chat.js"):
+        self.assertEqual(srv.urllib.request.urlopen(self.base + "/", timeout=10).headers.get("Cache-Control"), "no-store")
+        for path in ("/app.js", "/tabs/chat.js"):
             with srv.urllib.request.urlopen(self.base + path, timeout=10) as r:
                 self.assertEqual(r.headers.get("Cache-Control"), "no-cache", path)
 
@@ -666,7 +657,7 @@ class ConcurrentPipelinesTests(unittest.TestCase):
         chat_mtime = int((srv.V2_STATIC_DIR / "tabs/chat.js").stat().st_mtime)
         with srv.urllib.request.urlopen(self.base + "/?theme=dark", timeout=10) as r:
             html = r.read().decode()
-            self.assertEqual(r.headers.get("Cache-Control"), "no-cache")
+            self.assertEqual(r.headers.get("Cache-Control"), "no-store")
         self.assertIn(f'src="app.js?v={app_mtime}"', html)
         self.assertIn(f'src="tabs/chat.js?v={chat_mtime}"', html)
         self.assertRegex(html, r'href="base\.css\?v=\d+"')
@@ -728,54 +719,57 @@ class PoolEditorTests(unittest.TestCase):
         self.cfg.write_text(srv.json.dumps({"keep": "me", "mode_routes": {"fast": {"note": "n", "rotation": [
             {"provider": "a", "model": "glm-5.3-flash", "weight": 40}]}}, "shared_pool": {"rotation": [
             {"provider": "a", "model": "grok-4.7", "weight": 10}]}}))
-        (d / "default.json").write_text(srv.json.dumps({"fast": [{"model": "gemini-3.8-flash", "weight": 20}],
-                                                        "normal": [{"model": "glm-5.3-flash", "weight": 40}]}))
-        self._orig = (srv.CONFIG_PATH, srv.DEFAULT_POOLS_PATH, srv.POOL_HISTORY_PATH, srv._refresh_next_fast)
+        (d / "default.json").write_text(srv.json.dumps({"fast": [{"model": "gemini-3.8-flash", "weight": 20}]}))
+        self._orig = (srv.CONFIG_PATH, srv.DEFAULT_POOLS_PATH, srv.POOL_HISTORY_PATH, srv._refresh_next_fast, srv.agy_listed_models)
         srv.CONFIG_PATH, srv.DEFAULT_POOLS_PATH, srv.POOL_HISTORY_PATH = self.cfg, d / "default.json", d / "hist.jsonl"
         srv._refresh_next_fast = lambda: None
+        srv.agy_listed_models = lambda: None
 
     def tearDown(self) -> None:
-        srv.CONFIG_PATH, srv.DEFAULT_POOLS_PATH, srv.POOL_HISTORY_PATH, srv._refresh_next_fast = self._orig
+        srv.CONFIG_PATH, srv.DEFAULT_POOLS_PATH, srv.POOL_HISTORY_PATH, srv._refresh_next_fast, srv.agy_listed_models = self._orig
 
     def test_save_writes_pools_keeps_other_keys_and_logs_changes(self) -> None:
         base = srv.read_pool_config()["hash"]
-        code, r = srv.write_pools({"fast": [{"model": "glm-5.3-flash", "weight": 30}, {"model": "mimo-v2.6-flash", "weight": 70}],
-                                   "normal": [{"model": "grok-4.7", "weight": 10}]}, base, "save")
+        code, r = srv.write_pools({"fast": [{"model": "glm-5.3-flash", "weight": 30}, {"model": "mimo-v2.6-flash", "weight": 70}]}, base, "save")
         self.assertEqual(code, 200)
         saved = srv.json.loads(self.cfg.read_text())
         self.assertEqual(saved["keep"], "me")
+        self.assertNotIn("shared_pool", saved)
         self.assertEqual(saved["mode_routes"]["fast"]["note"], "n")
-        # fast is equal turns and fixed low effort: incoming weights and per-entry efforts are dropped
+        # fast is equal turns: incoming weights and per-entry efforts are dropped
         self.assertEqual(saved["mode_routes"]["fast"]["rotation"],
                          [{"provider": "a", "model": "glm-5.3-flash"},
                           {"provider": "a", "model": "mimo-v2.6-flash"}])
         self.assertEqual(r["changes"], ["fast: + a/mimo-v2.6-flash"])
         self.assertEqual(srv.pool_history()[0]["action"], "save")
 
-    def test_normal_weight_changes_are_logged_and_fast_weight_changes_are_not(self) -> None:
+    def test_fast_effort_and_pinned_card_changes_are_logged(self) -> None:
         base = srv.read_pool_config()["hash"]
-        code, r = srv.write_pools({"fast": [{"model": "glm-5.3-flash"}],
-                                   "normal": [{"model": "grok-4.7", "weight": 55}]}, base, "save")
+        pinned = {"jev": True, "default_job": "rca", "cards": [
+            {"title": "debug", "names": [{"name": "rca"}], "models": [{"provider": "a", "model": "grok-4.7"}]}]}
+        code, r = srv.write_pools({"fast": [{"model": "glm-5.3-flash"}]}, base, "save",
+                                  pinned=pinned, fast_effort="medium")
         self.assertEqual(code, 200)
-        self.assertEqual(r["changes"], ["normal: a/grok-4.7 w10 -> w55"])
+        self.assertIn("fast: effort low -> medium", r["changes"])
+        self.assertIn("pinned: + card debug", r["changes"])
 
     def test_stale_editor_gets_409_and_nothing_is_written(self) -> None:
         before = self.cfg.read_text()
-        code, r = srv.write_pools({"fast": [{"model": "x", "weight": 1}], "normal": [{"model": "y", "weight": 1}]}, "stale-hash", "save")
+        code, r = srv.write_pools({"fast": [{"model": "x", "weight": 1}]}, "stale-hash", "save")
         self.assertEqual((code, r["status"]), (409, "conflict"))
         self.assertEqual(self.cfg.read_text(), before)
 
     def test_save_preserves_pinned_pool(self) -> None:
-        # the editor only knows fast + normal; the pinned pool (critical work, high effort) must survive a save as-is
-        pinned = {"rotation": [{"provider": "agy", "model": "claude-opus-5-5-high", "weight": 45, "effort": "high"},
-                               {"provider": "agy", "model": "gemini-4-argon-high", "weight": 35, "effort": "high"}],
+        # when pinned is omitted from write_pools, mode_routes.pinned survives a save as-is
+        pinned = {"cards": [{"title": "crit", "names": [{"name": "rca"}],
+                             "models": [{"provider": "agy", "model": "claude-opus-5-5"},
+                                        {"provider": "agy", "model": "gemini-4-argon"}]}],
                   "note": "critical work — BenchLM 2026-10-19"}
         cfg = srv.json.loads(self.cfg.read_text())
         cfg["mode_routes"]["pinned"] = pinned
         self.cfg.write_text(srv.json.dumps(cfg, indent=2, ensure_ascii=False))
         base = srv.read_pool_config()["hash"]
-        code, _ = srv.write_pools({"fast": [{"model": "mimo-v2.6-flash", "weight": 7}],
-                                   "normal": [{"model": "grok-4.7", "weight": 3}]}, base, "save")
+        code, _ = srv.write_pools({"fast": [{"model": "mimo-v2.6-flash", "weight": 7}]}, base, "save")
         self.assertEqual(code, 200)
         saved = srv.json.loads(self.cfg.read_text())
         self.assertEqual(saved["mode_routes"]["pinned"], pinned)
@@ -785,27 +779,32 @@ class PoolEditorTests(unittest.TestCase):
 
     def test_validation_rejects_bad_input(self) -> None:
         _, errs = srv.validate_pools({"fast": [{"model": "claude-opus-5-5"}, {"model": "b"}, {"model": "b"}],
-                                      "normal": [{"model": "a", "weight": 0}, {"model": "c", "weight": 1},
-                                                 {"model": "c", "weight": 2}]})
+                                      "fast_effort": "invalid"})
         joined = " | ".join(errs)
-        for frag in ("fast: b listed twice", "normal: a weight must be 1-100", "normal: c listed twice"):
-            self.assertIn(frag, joined)
+        self.assertIn("fast: b listed twice", joined)
+        self.assertIn("fast: effort must be one of", joined)
         self.assertNotIn("claude-opus-5-5", joined)
-        _, errs = srv.validate_pools({"fast": [], "normal": []})
+        _, errs = srv.validate_pools({"fast": []})
         self.assertIn("fast: needs at least one model", errs)
-        self.assertIn("normal: needs at least one model", errs)
+        _, p_errs = srv.validate_pinned_cards({"cards": [
+            {"title": "ops", "names": [{"name": "BAD NAME"}],
+             "models": [{"model": "c"}, {"model": "c"}]}]})
+        p_joined = " | ".join(p_errs)
+        self.assertIn("pinned/ops: c listed twice", p_joined)
 
     def test_agy_and_muse_entries_save_with_their_provider(self) -> None:
-        # agy/muse keep their provider (stored as base); gateway claude-* models are allowed in pools (run on Pi, skipped on Claude CLI)
+        # agy/muse keep their provider (stored as base); gateway claude-* models are allowed on Pi and Maki
         pools, errs = srv.validate_pools({"fast": [{"provider": "agy", "model": "claude-opus-5-5-high", "weight": 2},
-                                                   {"provider": "muse", "model": "muse-spark-1.3", "weight": 1}],
-                                          "normal": [{"provider": "a", "model": "claude-opus-5-5", "weight": 1}]})
+                                                   {"provider": "muse", "model": "muse-spark-1.3", "weight": 1}]})
         self.assertEqual(errs, [])
         self.assertEqual([(m["provider"], m["model"]) for m in pools["fast"]],
                          [("agy", "claude-opus-5-5"), ("muse", "muse-spark-1.3")])
-        self.assertEqual([(m["provider"], m["model"]) for m in pools["normal"]],
+        pinned, p_errs = srv.validate_pinned_cards({"cards": [
+            {"title": "ops", "names": [{"name": "rca"}], "models": [{"provider": "a", "model": "claude-opus-5-5"}]}]})
+        self.assertEqual(p_errs, [])
+        self.assertEqual([(m["provider"], m["model"]) for m in pinned["cards"][0]["models"]],
                          [("a", "claude-opus-5-5")])
-        self.assertFalse(srv.cli_usable("claude-opus-5-5", "a", "claude"))
+        self.assertTrue(srv.cli_usable("claude-opus-5-5", "a", "maki"))
         self.assertTrue(srv.cli_usable("claude-opus-5-5", "a", "pi"))
 
     def test_agy_and_muse_effort_suffix_and_per_entry_effort_are_stripped(self) -> None:
@@ -813,14 +812,12 @@ class PoolEditorTests(unittest.TestCase):
         pools, errs = srv.validate_pools({"fast": [{"provider": "agy", "model": "gemini-4-argon-medium", "weight": 1, "effort": "low"},
                                                    {"provider": "muse", "model": "muse-wonder-1.0-xhigh", "weight": 1, "effort": "low"},
                                                    {"provider": "muse", "model": "muse-spark-1.3", "weight": 1, "effort": "high"},
-                                                   {"provider": "a", "model": "glm-5.3-flash-low", "weight": 1, "effort": "medium"}],
-                                          "normal": [{"provider": "a", "model": "y", "weight": 1, "effort": "high"}]})
+                                                   {"provider": "a", "model": "glm-5.3-flash-low", "weight": 1, "effort": "medium"}]})
         self.assertEqual(errs, [])
         self.assertEqual([m["model"] for m in pools["fast"]],
                          ["gemini-4-argon", "muse-wonder-1.0", "muse-spark-1.3", "glm-5.3-flash-low"])
-        for p in ("fast", "normal"):
-            for m in pools[p]:
-                self.assertNotIn("effort", m)
+        for m in pools["fast"]:
+            self.assertNotIn("effort", m)
 
     def test_reset_restores_defaults(self) -> None:
         code, _ = srv.reset_pools(srv.read_pool_config()["hash"])

@@ -30,14 +30,14 @@ function fixture(t, tasks = [{ id: 'ok' }], policy = {}) {
   fs.writeFileSync(path.join(repo, '.gitignore'), '.worktrees/\n.santa/\n');
   git('add', '.gitignore'); git('commit', '-m', 'fixture');
   const rotation = ['first', 'second'].map(model => ({ provider: 'a', model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation },
     engine_policy: { step_timeout_seconds: 60, ...policy },
   }));
-  fs.writeFileSync(path.join(bin, 'claude'), `#!${process.execPath}
+  fs.writeFileSync(path.join(bin, 'maki'), `#!${process.execPath}
 const fs = require('fs');
 process.stdin.resume(); process.stdin.on('end', () => {
- const id = process.env.SANTA_TASK_ID, model = process.argv[process.argv.indexOf('--model') + 1];
+ const id = process.env.SANTA_TASK_ID, model = (process.argv[process.argv.indexOf('--model') + 1] || '').replace(/^(?:a|9router)\\//, '');
  fs.appendFileSync(${JSON.stringify(path.join(dir, 'spawns'))}, JSON.stringify({id,model,pid:process.pid,at:Date.now()})+'\\n');
  if (!process.argv.includes('--include-partial-messages')) throw Error('partials flag missing');
  const partial = ${JSON.stringify(partial)};
@@ -58,7 +58,7 @@ process.stdin.resume(); process.stdin.on('end', () => {
   fs.writeFileSync(spec, JSON.stringify({ name: 'lean logs', mode: 'fast', tasks: tasks.map(task => ({
     type: 'llm_worker', title: `Title ${task.id}`, prompt: privateToken, provider: 'a', model: 'first', ...task,
   })) }));
-  const stateFile = path.join(home, '.santaclaude/pipelines/pipe_lean.json');
+  const stateFile = path.join(home, '.santawork/pipelines/pipe_lean.json');
   const cli = (...args) => spawnSync(process.execPath, [entry, ...args], { cwd: repo, env, encoding: 'utf8', timeout: 30000 });
   return { dir, home, root, repo, env, cli,
     run: () => { const r = cli('run', spec, '--foreground', '--pipeline-id', 'pipe_lean'); assert.equal(r.error, undefined); return r; },
@@ -86,7 +86,7 @@ test('T1: partial-only activity lasts beyond idle timeout without a kill', t => 
 });
 
 function seedRuns(f) {
-  const runs = path.join(f.home, '.santaclaude/runs'), states = path.join(f.home, '.santaclaude/pipelines');
+  const runs = path.join(f.home, '.santawork/runs'), states = path.join(f.home, '.santawork/pipelines');
   fs.mkdirSync(runs, { recursive: true }); fs.mkdirSync(states, { recursive: true });
   const old = new Date(Date.now() - 31 * 86400000), withinMonth = new Date(Date.now() - 29 * 86400000), recent = new Date();
   for (const id of ['old', 'new', 'within_month', 'live', 'source', 'dead', 'unknown', 'malformed']) {
@@ -129,8 +129,8 @@ test('T3: symlinked runs root cannot redirect pruning outside HOME', t => {
   fs.mkdirSync(path.join(outside, 'old'), { recursive: true });
   fs.writeFileSync(path.join(outside, 'old/task.log'), 'untouched');
   const old = new Date(Date.now() - 31 * 86400000); fs.utimesSync(path.join(outside, 'old'), old, old);
-  fs.mkdirSync(path.join(f.home, '.santaclaude'), { recursive: true });
-  fs.symlinkSync(outside, path.join(f.home, '.santaclaude/runs'));
+  fs.mkdirSync(path.join(f.home, '.santawork'), { recursive: true });
+  fs.symlinkSync(outside, path.join(f.home, '.santawork/runs'));
   f.run(); assert.equal(fs.readFileSync(path.join(outside, 'old/task.log'), 'utf8'), 'untouched');
 });
 
@@ -150,7 +150,7 @@ test('T3: engine policy overrides the 30-day default', t => {
 
 test('T3: pipeline_retention_days overrides the 30-day pipeline default', t => {
   const f = fixture(t, [{ id: 'ok' }], { pipeline_retention_days: 7 });
-  const states = path.join(f.home, '.santaclaude/pipelines');
+  const states = path.join(f.home, '.santawork/pipelines');
   fs.mkdirSync(states, { recursive: true });
   for (const days of [6, 8]) {
     const file = path.join(states, `pipe_${days}.json`), stamp = new Date(Date.now() - days * 86400000);

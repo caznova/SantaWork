@@ -2228,7 +2228,7 @@ class Watcher:
         return cli
 
     @staticmethod
-    def _model_forbidden(model: str, cli: str = "claude") -> bool:
+    def _model_forbidden(model: str, cli: str = "maki") -> bool:
         if cli in ("pi", "maki"):
             return False
         if model.lower().startswith("ccd/"):
@@ -2433,7 +2433,7 @@ class Watcher:
                 if isinstance(i, str) and i and not self._model_forbidden(i, active_cli)]
 
     def _resolve_models_with_raw(self, wanted: tuple[str, ...], live: list[str],
-                                 cli: str = "claude") -> list[tuple[str, str]]:
+                                 cli: str = "maki") -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
         seen: set[str] = set()
         for want in wanted:
@@ -2452,7 +2452,7 @@ class Watcher:
                 out.append((hit, want))
         return out
 
-    def _resolve_models(self, wanted: tuple[str, ...], live: list[str], cli: str = "claude") -> list[str]:
+    def _resolve_models(self, wanted: tuple[str, ...], live: list[str], cli: str = "maki") -> list[str]:
         return [hit for hit, _ in self._resolve_models_with_raw(wanted, live, cli=cli)]
 
     def _spawn_models_now(self, refresh: bool = False) -> list[str]:
@@ -4303,7 +4303,8 @@ class Watcher:
             # API error (billing / 404 / 5xx) before any real assistant output: is_error even with exit code 0
             if (known_turn and sid == p["sid"] and ev.get("acked") == p["acked"] == 1
                     and p.get("verification_input") and p["inputs"] == {1: [p["verification_input"]]} and self._checker(sid)):
-                cli = self._registry()[sid].get("cli", "claude")
+                raw_cli = self._registry()[sid].get("cli")
+                cli = "pi" if raw_cli == "pi" else "maki"
                 final = ev.get("is_error") is False and ev.get("subtype") in (None, "success") and _completed(ev)
                 text = ev.get("result")
                 if cli == "pi":
@@ -4311,7 +4312,7 @@ class Watcher:
                     text = ev.get("result", p.get("answer"))
                     final = final and text == p.get("answer")
                 else:
-                    final = final and cli in ("claude", "maki") and p.get("answer") != ""
+                    final = final and cli == "maki" and p.get("answer") != ""
                 self._checker_reply(sid, p["inputs"][1][0], text if isinstance(text, str) else "", not final)
             p.pop("answer", None)
             if ev.get("is_error") and not p.get("real_output"):

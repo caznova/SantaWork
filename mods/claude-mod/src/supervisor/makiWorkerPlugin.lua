@@ -27,7 +27,9 @@ if not serverUrl:match('^https?://[^/]+') then
   serverUrl = 'http://127.0.0.1:' .. port
 end
 local authToken = env('SANTAWORK_AUTH_TOKEN', '')
-local attestUrl = serverUrl .. '/api/central/worker-memory/v1/knowledge/attestations'
+local explicitMemUrl = env('SANTA_WORKER_MEMORY_URL', ''):gsub('/+$', '')
+local attestUrl = (explicitMemUrl:match('^https?://[^/]+') and explicitMemUrl or (serverUrl .. '/api/central/worker-memory'))
+  .. '/v1/knowledge/attestations'
 -- A swarm worker only ever uses its own run token; it never falls back to the boss's token file.
 local workerMemoryToken = env('SANTA_WORKER_MEMORY_TOKEN', '')
 

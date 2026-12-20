@@ -18,14 +18,15 @@ function fixture(t, tasks, config = {}, blocking = 'exec sleep 60') {
   const home = path.join(dir, 'home'), root = path.join(dir, 'root'), bin = path.join(dir, 'bin');
   for (const p of [home, path.join(root, 'config'), bin]) fs.mkdirSync(p, { recursive: true });
   const rotation = ['first', 'second'].map(model => ({ provider: 'a', model, weight: 1 }));
-  fs.writeFileSync(path.join(root, 'config/santaclaude.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root, 'config/santawork.json'), JSON.stringify({
     mode_routes: { fast: { rotation } }, shared_pool: { rotation },
     engine_policy: { step_timeout_seconds: 60, ...config },
   }));
   const launchesFile = path.join(dir, 'launches');
-  fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-printf '%s %s %s\\n' "$$" "$SANTA_TASK_ID" "$3" >> '${launchesFile}'
-if [ "$3" = first ] && [ "$SANTA_TASK_ID" != t3 ]; then ${blocking}; fi
+  fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
+printf '%s %s %s\\n' "$$" "$SANTA_TASK_ID" "$m" >> '${launchesFile}'
+if [ "$m" = first ] && [ "$SANTA_TASK_ID" != t3 ]; then ${blocking}; fi
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `, { mode: 0o755 });
   const spec = path.join(dir, 'spec.json');
@@ -53,11 +54,11 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
     await until(() => launches().every(({ pid }) => !alive(pid)));
     cleanup();
   });
-  const stateFile = path.join(home, '.santaclaude/pipelines/pipe_cancel.json');
+  const stateFile = path.join(home, '.santawork/pipelines/pipe_cancel.json');
   return { child, closed, launches, stateFile, dir, env, output: () => output,
     cancel: (...args) => spawnSync(process.execPath, [entry, 'cancel', 'pipe_cancel', ...args], { cwd: dir, env, encoding: 'utf8', timeout: 5000 }),
     state: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')),
-    ledger: () => fs.readFileSync(path.join(home, '.santaclaude/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
+    ledger: () => fs.readFileSync(path.join(home, '.santawork/model-attempts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse),
   };
 }
 
@@ -140,8 +141,8 @@ test('queued cancellation never spawns even while a CLI slot stays occupied', { 
   // Establish the holder before admitting t2; ready-task prep no longer implies spawn order.
   const f = fixture(t, [{ id: 't1' }, { id: 't2', dependsOn: ['gate'] }, { id: 'later', dependsOn: ['t2'] },
     { id: 'gate', type: 'script_only', command: 'while test ! -s "$(dirname "$HOME")/launches"; do sleep 0.02; done' }],
-    { cli_concurrency: { claude: 1 } });
-  await until(() => f.launches().length === 1 && f.state().tasks[1].live_log.some(l => l.includes('waiting for a claude slot')));
+    { cli_concurrency: { maki: 1 } });
+  await until(() => f.launches().length === 1 && f.state().tasks[1].live_log.some(l => l.includes('waiting for a maki slot')));
   assert.equal(f.cancel('--task', 't2', '--reason', 'queued stop').status, 0);
   await until(() => f.state().tasks[1].status === 'failed', 5000);
   assert.match(f.state().tasks[1].live_log.join('\n'), /Cancelled by cli: queued stop/);
@@ -153,7 +154,7 @@ test('queued cancellation never spawns even while a CLI slot stays occupied', { 
 });
 
 test('pipeline cancel kills a script tree too and preserves the operator reason', { timeout: 20000 }, async t => {
-  const f = fixture(t, [{ id: 't1', type: 'script_only', command: 'exec claude -p --model first' }]);
+  const f = fixture(t, [{ id: 't1', type: 'script_only', command: 'exec maki -p --model first' }]);
   await until(() => f.launches().length === 1);
   assert.equal(f.cancel('--reason', 'script stop').status, 0);
   await until(() => f.child.exitCode !== null, 5000);

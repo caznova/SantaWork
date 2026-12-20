@@ -79,8 +79,18 @@ class CentralServicesManager:
             json_body = body
         elif isinstance(body, (bytes, bytearray)):
             data = bytes(body)
+        params: list[tuple[str, str]] = []
+        for k, v in (query or {}).items():
+            if v is None:
+                continue
+            if isinstance(v, (list, tuple)):
+                for item in v:
+                    if item is not None:
+                        params.append((str(k), str(item)))
+            else:
+                params.append((str(k), str(v)))
         try:
-            res = httpx.request(method.upper(), url, params={k: str(v) for k, v in (query or {}).items()},
+            res = httpx.request(method.upper(), url, params=params,
                                 json=json_body, content=data, headers=headers, timeout=45.0)
         except Exception as exc:
             return 502, {"error": "mesh_forward_failed", "detail": str(exc)}

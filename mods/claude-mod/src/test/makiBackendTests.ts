@@ -111,6 +111,18 @@ export async function testMakiBackend(): Promise<void> {
       fs.rmSync(d.rootDir, { recursive: true, force: true });
     }
 
+    // openai-completions custom provider maps to Maki v0.7.4 codec "openai" (never "openai-chat") + mesh host allowlist
+    const oai = cb.prepareMakiAgentDir({ ...badgeOf('qwen-coder', 'low'), provider: 'openrouter' }, {
+      home,
+      env: { ...env18, SANTAWORK_SERVICES_HOST: '192.0.2.10' } as NodeJS.ProcessEnv,
+      customProvider: { id: 'openrouter', name: 'OpenRouter', base_url: 'http://127.0.0.1:21111/v1', api_format: 'openai-completions', models: ['qwen-coder'] } as any,
+    });
+    const oaiInit = fs.readFileSync(path.join(oai.configHome, 'maki', 'init.lua'), 'utf8');
+    const oaiPlugin = fs.readFileSync(path.join(oai.configHome, 'maki', 'plugin.toml'), 'utf8');
+    check(oaiInit.includes('codec = "openai"') && !oaiInit.includes('openai-chat'), 'openai-completions → codec = "openai"');
+    check(oaiPlugin.includes('"192.0.2.10:19555"') && oaiInit.includes('"192.0.2.10:19555"'), 'mesh master host allowlisted');
+    fs.rmSync(oai.rootDir, { recursive: true, force: true });
+
     // env-only gateway resolution: provider env, default SantaWork host
     fs.writeFileSync(settingsPath, '{}');
     const envOnly = cb.prepareMakiAgentDir(badgeOf('glm/glm-5.2', 'low'),

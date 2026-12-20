@@ -21,13 +21,14 @@ fs.mkdirSync(path.join(root, 'config'), { recursive: true });
 fs.mkdirSync(capture, { recursive: true });
 const rotation = ['writer-good', 'writer-empty', 'writer-forget', 'writer-whitespace', 'writer-first', 'writer-second', 'sleeper', 'sleeper-soft']
   .map(model => ({ provider: 'a', model, weight: 1 }));
-fs.writeFileSync(path.join(root, 'config', 'santaclaude.json'), JSON.stringify({
+fs.writeFileSync(path.join(root, 'config', 'santawork.json'), JSON.stringify({
   mode_routes: { fast: { rotation } }, shared_pool: { rotation }, engine_policy: { step_timeout_seconds: 60 },
 }));
-fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
+fs.writeFileSync(path.join(bin, 'maki'), `#!/bin/sh
+m=""; prev=""; for a in "$@"; do [ "$prev" = "--model" ] && m="\${a#9router/}"; m="\${m#a/}"; prev="$a"; done
 prompt=\$(cat)
-printf '%s' "\$prompt" > "${capture}/\$3.json"
-case "$3" in
+printf '%s' "\$prompt" > "${capture}/\$m.json"
+case "\$m" in
   writer-good)
     mkdir -p reports
     printf 'full review body' > review.md
@@ -68,7 +69,7 @@ process.env.HOME = home;
 process.env.SANTACLAUDE_ROOT = root;
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
-const ledger = path.join(home, '.santaclaude', 'model-attempts.jsonl');
+const ledger = path.join(home, '.santawork', 'model-attempts.jsonl');
 const badge = model => ({ provider: 'a', model, effort: 'low', backend: '9router' });
 const llm = (model, extras = {}) => ({ id: 'one', title: 'one', type: 'llm_worker', prompt: 'Write the review file.', scope: [],
   dependsOn: [], status: 'pending', liveLog: [], modelBadge: badge(model), ...extras });
