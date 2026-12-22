@@ -470,3 +470,23 @@ def test_prune_stale_ignored_models_helper() -> None:
     assert kept == ["m2", "m1"] and pruned == ["gone"]
     kept, pruned = provider_gateway.prune_stale_ignored_models([], ["x"])
     assert kept == [] and pruned == ["x"]
+
+
+def test_sync_with_mesh_now_isolates_explicit_home_from_singleton(tmp_path, monkeypatch) -> None:
+    singleton_home = tmp_path / "singleton"
+    singleton_home.mkdir()
+    (singleton_home / "mesh.json").write_text(
+        json.dumps({"node_id": "real", "role": "peer", "mesh_secret": SECRET,
+                    "master_node_id": "studio", "master_url": "http://127.0.0.1:9",
+                    "peers": [{"node_id": "studio", "url": "http://127.0.0.1:9", "role": "master"}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(svc_mesh, "_manager", mesh_manager.MeshManager(home=singleton_home))
+    isolated_home = tmp_path / "isolated"
+    isolated_home.mkdir()
+    cfg_path = tmp_path / "santawork.json"
+    cfg_path.write_text(json.dumps(BASE_CFG), encoding="utf-8")
+    posted: list = []
+    monkeypatch.setattr(mesh_config_sync, "_post_sync", lambda *a, **k: posted.append(a) or {"ok": True})
+    res = mesh_config_sync.sync_with_mesh_now(config_path=cfg_path, home=isolated_home)
+    assert res["role"] == "standalone" and posted == []

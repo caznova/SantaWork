@@ -2826,6 +2826,9 @@ def _active_models(p: dict) -> list:
 
 
 def handle_get_models(query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:
+    force = (query.get("refresh", [""])[0] if "refresh" in query else "").strip().lower() in ("1", "true", "yes")
+    if force and hasattr(provider_gateway, "reload_provider_models") and provider_gateway.has_configured_providers(CONFIG_PATH):
+        provider_gateway.reload_provider_models(CONFIG_PATH)
     try:
         models = [{"id": f"{p['id']}/{model}", "owned_by": p["id"]}
                   for p in provider_gateway.custom_providers(CONFIG_PATH) if p.get("enabled", True)

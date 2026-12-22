@@ -107,19 +107,26 @@ def register_on_applied(callback: Callable[[list[str]], None]) -> None:
         _on_applied.append(callback)
 
 
-def _get_manager():
+def _get_manager(home: Path | None = None):
     if __package__:
         from . import svc_mesh
+        from .mesh_manager import MeshManager
     else:
         import svc_mesh
-    return svc_mesh.get_manager()
+        from mesh_manager import MeshManager
+    target = Path(home) if home is not None else svc_common.santawork_home()
+    m = svc_mesh.get_manager()
+    m_home = getattr(m, "home", None)
+    if m_home is None or Path(m_home).resolve() != target.resolve():
+        return MeshManager(home=target)
+    return m
 
 
-def _node_id(manager=None, node_id: str | None = None) -> str:
+def _node_id(manager=None, node_id: str | None = None, home: Path | None = None) -> str:
     if node_id:
         return str(node_id)
     try:
-        return str((manager or _get_manager()).status().get("node_id") or "")
+        return str((manager or _get_manager(home)).status().get("node_id") or "")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -189,7 +196,7 @@ def local_digests(config_path=None, home=None, node_id=None) -> dict:
     settings = get_sync_settings(cpath)
     if not settings["enabled"]:
         return {}
-    nid = _node_id(node_id=node_id)
+    nid = _node_id(node_id=node_id, home=hpath)
     with svc_common.CONFIG_LOCK:
         cfg = svc_common.read_json(cpath)
         state = _read_state(hpath)
@@ -352,7 +359,7 @@ def apply_incoming_sync(payload: dict, *, config_path=None, home=None, manager=N
     cpath = _cfg(config_path)
     hpath = Path(home) if home is not None else svc_common.santawork_home()
     settings = get_sync_settings(cpath)
-    node_id = _node_id(manager)
+    node_id = _node_id(manager, home=hpath)
     res = {"ok": True, "applied": [], "newer": {}}
     if not settings["enabled"]:
         return res
@@ -361,7 +368,7 @@ def apply_incoming_sync(payload: dict, *, config_path=None, home=None, manager=N
     from_node = str(payload.get("from_node") or "")
     if out["applied"]:
         try:
-            m = manager or _get_manager()
+            m = manager or _get_manager(hpath)
             if str(m.status().get("role") or "") == "master":
                 _fan_out(cpath, hpath, m, node_id, from_node)
         except Exception:  # noqa: BLE001
@@ -408,7 +415,7 @@ def sync_with_mesh_now(config_path=None, home=None, manager=None, bump_sections=
     hpath = Path(home) if home is not None else svc_common.santawork_home()
     out = {"ok": True, "role": "standalone", "synced_nodes": 0, "applied": [], "pushed": [], "error": None}
     try:
-        m = manager or _get_manager()
+        m = manager or _get_manager(hpath)
         st = m.status()
         out["role"] = str(st.get("role") or "standalone")
         settings = get_sync_settings(cpath)

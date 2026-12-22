@@ -4045,10 +4045,11 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
             if action in ("save", "delete", "set-ignored") or result.get("provider"):
                 invalidate_model_catalog()
             if changes := result.get("pool_changes"):
+                hist_action = "provider-refresh" if action == "discover-models" else "provider-ignore"
                 with _pool_lock:
                     POOL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
                     with POOL_HISTORY_PATH.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps({"ts": time.time(), "action": "provider-ignore", "changes": changes}) + "\n")
+                        f.write(json.dumps({"ts": time.time(), "action": hist_action, "changes": changes}) + "\n")
                 _refresh_next_fast()
         self._json(code, result)
 
@@ -4230,6 +4231,11 @@ class SantaDashboardHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         elif parsed.path == "/api/models/catalog":
+            refresh = urllib.parse.parse_qs(parsed.query).get("refresh", [""])[0].strip().lower() in ("1", "true", "yes")
+            if refresh:
+                if provider_gateway.has_configured_providers(CONFIG_PATH):
+                    provider_gateway.reload_provider_models(CONFIG_PATH, on_change=invalidate_model_catalog)
+                invalidate_model_catalog()
             self._json(200, model_catalog())
             return
 

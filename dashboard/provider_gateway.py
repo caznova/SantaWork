@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,40 @@ else:
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 NATIVE_PROVIDERS = ("agy", "muse", "claude", "codex")
+BACKEND_HARNESSES = ("pi", "maki")
+_CLI_BIN_DIRS = ("~/.local/bin", "~/.bun/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin")
+
+
+def _resolve_harness_bin(name: str, cfg: dict | None = None) -> str | None:
+    env = os.environ.get(f"SANTA_{name.upper()}_BIN")
+    if env:
+        return env if (os.path.isfile(env) and os.access(env, os.X_OK)) else None
+    try:
+        if __package__:
+            from . import svc_chat
+        else:
+            import svc_chat
+        found = svc_chat.resolve_cli_bin(name, cfg if isinstance(cfg, dict) else {})
+        return found if (found and os.path.isfile(found) and os.access(found, os.X_OK)) else None
+    except Exception:  # noqa: BLE001
+        pass
+    ep = cfg.get("engine_policy") if isinstance(cfg, dict) else None
+    raw_paths = ep.get("cli_paths") if isinstance(ep, dict) else None
+    explicit = os.path.expanduser(str((raw_paths or {}).get(name) or "").strip()) if isinstance(raw_paths, dict) else ""
+    if explicit:
+        return os.path.abspath(explicit) if (os.path.isfile(explicit) and os.access(explicit, os.X_OK)) else None
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in _CLI_BIN_DIRS:
+        cand = os.path.join(os.path.expanduser(d), name)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def connected_harnesses(cfg: dict | None = None) -> list[str]:
+    return [cli for cli in BACKEND_HARNESSES if _resolve_harness_bin(cli, cfg)]
 CLAUDE_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "opus", "sonnet", "fable", "haiku")
 CODEX_FALLBACK_MODELS = ("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
                         "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna")
@@ -281,7 +316,8 @@ def list_providers(config_path) -> dict:
         cfg = svc_common.read_json(config_path)
         data = _secrets()
         return {"providers": [_public(provider, data, cfg) for provider in _custom_providers(cfg)],
-                "gateway": {"enabled": True, "path": "/api/provider-gateway", "has_token": bool(gateway_token(data))}}
+                "gateway": {"enabled": True, "path": "/api/provider-gateway", "has_token": bool(gateway_token(data))},
+                "connected_harnesses": connected_harnesses(cfg)}
 
 
 def _model_ids(value, field):
@@ -348,6 +384,7 @@ def _update(config_path, provider_id, body):
         data = {**old_data, "providers": dict(old_data.get("providers", {}))}
         provider = None
         newly_ignored: list[str] = []
+        vanished_models: list[str] = []
         removed: list[dict] = []
         pool_changes: list[str] = []
         dry_run = body is not None and body.get("dry_run") is True
@@ -358,9 +395,12 @@ def _update(config_path, provider_id, body):
             data["providers"].pop(provider_id, None)
         else:
             prev_ignored = set((old or {}).get("ignored_models") or [])
+            prev_models = list((old or {}).get("models") or [])
             record = dict(data["providers"].get(provider_id, {}))
             provider = _provider_input(body, old or {}, record, cfg)
             newly_ignored = [m for m in provider["ignored_models"] if m not in prev_ignored]
+            new_model_set = set(provider["models"])
+            vanished_models = [m for m in prev_models if m not in new_model_set]
             if dry_run:
                 removed, pool_changes = _remove_provider_models_from_pools(
                     copy.deepcopy(cfg), provider_id, set(provider["ignored_models"]))
@@ -375,14 +415,16 @@ def _update(config_path, provider_id, body):
             if not data.get("gateway_token"):
                 data["gateway_token"] = secrets.token_urlsafe(32)
         cfg["custom_providers"] = items
-        removed, pool_changes = _remove_provider_models_from_pools(
-            cfg, provider_id, set(provider["ignored_models"] if provider else old.get("models") or []))
+        drop_ids = (set(provider["ignored_models"]) | set(vanished_models)) if provider else set(old.get("models") or [])
+        removed, pool_changes = _remove_provider_models_from_pools(cfg, provider_id, drop_ids)
         prev_hash = _cfg_file_hash(config_path)
         _write_config(config_path, cfg, data, old_data)
         return 200, {"status": "ok", "created": provider is not None and old is None,
                      **({"provider": _public(provider, data, cfg)} if provider else {}),
-                     "newly_ignored": newly_ignored, "removed_from_pools": removed, "pool_changes": pool_changes,
-                     "prev_config_hash": prev_hash, "config_hash": _cfg_file_hash(config_path)}
+                     "newly_ignored": newly_ignored, "vanished_models": vanished_models,
+                     "removed_from_pools": removed, "pool_changes": pool_changes,
+                     "prev_config_hash": prev_hash, "config_hash": _cfg_file_hash(config_path),
+                     "connected_harnesses": connected_harnesses(cfg)}
 
 
 def _write_config(config_path, cfg, data, old_data):
@@ -605,6 +647,7 @@ def reload_provider_models(config_path, provider_id=None, on_change=None) -> dic
         data = _secrets()
     reloaded: list[str] = []
     pruned_ignored: dict[str, list[str]] = {}
+    cards_changed = False
     for p in snapshot:
         try:
             result = _discover(p, data, time.monotonic())
@@ -612,16 +655,26 @@ def reload_provider_models(config_path, provider_id=None, on_change=None) -> dic
             continue
         if not result["ok"] or not result["models"]:
             continue
+        new_models = result["models"]
         with svc_common.CONFIG_LOCK:
             latest = svc_common.read_json(config_path)
             current = next((q for q in _custom_providers(latest) if q["id"] == p["id"]), None)
             if current is None or str(current.get("base_url") or "") != str(p.get("base_url") or ""):
                 continue
-            kept, pruned = prune_stale_ignored_models(result["models"], current.get("ignored_models") or [])
-            if list(current.get("models") or []) == result["models"] and list(current.get("ignored_models") or []) == kept:
+            kept, pruned = prune_stale_ignored_models(new_models, current.get("ignored_models") or [])
+            active_set = set(new_models) - set(kept)
+            stale_pool_models = (set(current.get("models") or []) - set(new_models)) | set(kept) | {
+                m for m in _provider_pool_usage(latest, p["id"]) if m not in active_set
+            }
+            _, pool_changes = _remove_provider_models_from_pools(latest, p["id"], stale_pool_models)
+            if (list(current.get("models") or []) == new_models
+                    and list(current.get("ignored_models") or []) == kept
+                    and not pool_changes):
                 continue
-            current.update(models=result["models"], ignored_models=kept)
+            current.update(models=new_models, ignored_models=kept)
             svc_common.write_json(config_path, latest)
+        if pool_changes:
+            cards_changed = True
         reloaded.append(p["id"])
         if pruned:
             pruned_ignored[p["id"]] = pruned
@@ -630,8 +683,9 @@ def reload_provider_models(config_path, provider_id=None, on_change=None) -> dic
             on_change()
         except Exception:  # noqa: BLE001 - reload result must not depend on the callback
             pass
-    if pruned_ignored:
-        mesh_config_sync.trigger_sync_async(config_path=config_path, bump_sections=("ignore_list",))
+    bump = [*(["ignore_list"] if pruned_ignored else []), *(["cards"] if cards_changed else [])]
+    if bump:
+        mesh_config_sync.trigger_sync_async(config_path=config_path, bump_sections=tuple(bump))
     return {"ok": True, "reloaded": reloaded, "pruned_ignored": pruned_ignored}
 
 
@@ -742,16 +796,35 @@ def handle(config_path, action, body, *, on_change=None):
             if (current is None or stale != {k: v for k, v in provider.items() if k not in managed} or _secrets() != data
                     or _proxies_for_provider(provider, latest, data) != _proxies_for_provider(provider, cfg, data)):
                 return 409, {"error": "Provider changed during discovery; try again"}
-            existing = current.get("models", []) if body.get("keep_manual") is True else []
+            prev_hash = _cfg_file_hash(config_path)
+            prev_models = list(current.get("models") or [])
+            existing = prev_models if body.get("keep_manual") is True else []
             new_models = list(dict.fromkeys(existing + result["models"]))
             if new_models or not body.get("keep_manual"):
                 current["ignored_models"], result["pruned_ignored"] = prune_stale_ignored_models(
                     new_models, current.get("ignored_models") or [])
             current["models"] = new_models
+            new_model_set = set(new_models)
+            vanished = [m for m in prev_models if m not in new_model_set]
+            active_set = set(active_models(current))
+            stale_pool_models = set(vanished) | set(current.get("ignored_models") or []) | {
+                m for m in _provider_pool_usage(latest, provider_id) if m not in active_set
+            }
+            removed, pool_changes = _remove_provider_models_from_pools(latest, provider_id, stale_pool_models)
             svc_common.write_json(config_path, latest)
+            result["vanished_models"] = vanished
+            result["removed_from_pools"] = removed
+            result["pool_changes"] = pool_changes
+            result["prev_config_hash"] = prev_hash
+            result["config_hash"] = _cfg_file_hash(config_path)
+            result["connected_harnesses"] = connected_harnesses(latest)
             result["provider"] = _public(current, data, latest)
-            if result.get("pruned_ignored"):
-                mesh_config_sync.trigger_sync_async(config_path=config_path, bump_sections=("ignore_list",))
+            bump = [
+                *(["ignore_list"] if result.get("pruned_ignored") else []),
+                *(["cards"] if pool_changes else []),
+            ]
+            if bump:
+                mesh_config_sync.trigger_sync_async(config_path=config_path, bump_sections=tuple(bump))
     return 200, result
 
 

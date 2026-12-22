@@ -57,8 +57,9 @@
     const button = (text, cls, onclick) => el("button", { type: "button", class: cls || "btn", text, onclick });
 
     let current = null;
-    let items = [], proxies = null, models = [];
+    let items = [], proxies = null, models = [], connectedHarnesses = [];
     let ignored = new Set(), proxyIds = new Set();
+    const HARNESS_NAMES = { pi: "Pi", maki: "Maki" };
     const invalidate = () => window.V2?.invalidateModelCatalog?.();
     const save = el("button", { type: "submit", class: "btn primary", text: "Save provider" });
     const test = button("Test connection", "btn", () => probe("test"));
@@ -356,6 +357,26 @@
       }
     }
 
+    async function promptHarnessSync() {
+      const targets = connectedHarnesses.filter((h) => h === "pi" || h === "maki");
+      const hasActive = items.some((p) => p.enabled !== false && (p.active_models || []).length > 0);
+      if (!targets.length || !hasActive) return;
+      const names = targets.map((h) => HARNESS_NAMES[h] || h).join(" & ");
+      const ok = await ctx.confirm({
+        title: `Update connected backend harness${targets.length > 1 ? "es" : ""} (${names})?`,
+        body: `Sync all active Custom Provider models (excluding all ignored models) to ${names}?`,
+        confirmLabel: "OK",
+        cancelLabel: "Skip",
+      });
+      if (!ok || !alive()) return;
+      const syncRes = await V2.api.post("/api/cli-models/sync", { targets });
+      if (!alive()) return;
+      const synced = (syncRes && syncRes.targets) || {};
+      const detail = targets.map((cli) => `${HARNESS_NAMES[cli] || cli} (${(synced[cli] && synced[cli].models_count) || 0} models)`).join(" & ");
+      status.textContent = status.textContent ? `${status.textContent} · synced ${detail}` : `Synced ${detail}.`;
+      ctx?.toast?.(`Updated ${detail}.`, { kind: "ok" });
+    }
+
     function probe(action) {
       if (!current) return;
       const refresh = action === "discover-models";
@@ -367,7 +388,12 @@
         })) return;
         if (!alive()) return;
         const result = await V2.api.post(API + "/" + action, refresh ? { id: current.id, save: true } : { id: current.id });
-        if (result.ok && refresh) invalidate();
+        if (Array.isArray(result.connected_harnesses)) connectedHarnesses = result.connected_harnesses;
+        if (result.ok && refresh) {
+          const droppedIds = [...new Set([...(result.vanished_models || []), ...((result.removed_from_pools || []).map((r) => r.model))])];
+          if (droppedIds.length) window.V2?.onProviderModelsIgnored?.(current.id, droppedIds, result);
+          invalidate();
+        }
         if (!alive()) return;
         const found = result.models || [];
         if (result.ok && refresh) {
@@ -377,9 +403,12 @@
           ignored = new Set(provider.ignored_models || []);
           renderModels();
         }
-        const summary = `${result.ok ? "Connected" : "Connection / discovery failed"} · HTTP ${result.http_status ?? "—"} · ${result.latency_ms ?? "—"} ms · ${found.length} models · ${result.proxy_used ? "via proxy" : "direct"}`;
+        const removedPools = [...new Set((result.removed_from_pools || []).map((r) => r.label))];
+        const removedNote = (refresh && removedPools.length) ? ` · removed missing models from ${removedPools.join(", ")}` : "";
+        const summary = `${result.ok ? "Connected" : "Connection / discovery failed"} · HTTP ${result.http_status ?? "—"} · ${result.latency_ms ?? "—"} ms · ${found.length} models · ${result.proxy_used ? "via proxy" : "direct"}${removedNote}`;
         status.textContent = summary;
         ctx?.toast?.(summary, { kind: result.ok ? "ok" : "error" });
+        if (result.ok && refresh) await promptHarnessSync();
       });
     }
 
@@ -409,7 +438,8 @@
           }
         }
         const result = await V2.api.post(API + "/save", body);
-        const droppedIds = [...new Set([...(result.newly_ignored || []), ...((result.removed_from_pools || []).map((r) => r.model))])];
+        if (Array.isArray(result.connected_harnesses)) connectedHarnesses = result.connected_harnesses;
+        const droppedIds = [...new Set([...(result.newly_ignored || []), ...(result.vanished_models || []), ...((result.removed_from_pools || []).map((r) => r.model))])];
         if (droppedIds.length) window.V2?.onProviderModelsIgnored?.(body.id, droppedIds, result);
         invalidate();
         if (!alive()) return;
@@ -417,11 +447,12 @@
         reset(result.provider);
         const removedPools = [...new Set((result.removed_from_pools || []).map((r) => r.label))];
         status.textContent = removedPools.length
-          ? `Provider saved · removed ignored models from ${removedPools.join(", ")}.`
+          ? `Provider saved · removed models from ${removedPools.join(", ")}.`
           : "Provider saved.";
         ctx?.toast?.(removedPools.length
-          ? `Saved provider “${body.id}” and removed ignored models from ${removedPools.join(", ")}.`
+          ? `Saved provider “${body.id}” and removed models from ${removedPools.join(", ")}.`
           : `Saved provider “${body.id}”.`, { kind: "ok" });
+        await promptHarnessSync();
       });
     });
 
@@ -430,6 +461,7 @@
       const [providers, pool] = await Promise.all([V2.api.get(API), V2.api.get("/api/proxies").catch(() => null)]);
       if (!alive()) return;
       items = providers.providers || [];
+      connectedHarnesses = Array.isArray(providers.connected_harnesses) ? providers.connected_harnesses : [];
       proxies = pool?.proxies ?? null;
       renderProviders();
       renderMappings();

@@ -221,7 +221,10 @@ def test_http_server_set_ignored_logs_pool_history(tmp_path: Path, monkeypatch: 
         monkeypatch.setattr(provider_gateway, "_discover", lambda *_: {"ok": True, "models": ["new-model"]})
         assert post_json("/api/providers/reload", {"id": "a"})["reloaded"] == ["a"]
         assert any(m["model"] == "new-model" for m in srv.model_catalog()["swarm"])
-        assert syncs[-1] == ("ignore_list",)
+        assert syncs[-1] == ("ignore_list", "cards")
+        reloaded_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        assert reloaded_cfg["mode_routes"]["fast"]["rotation"] == []
+        assert all(e["provider"] != "a" for e in reloaded_cfg["mode_routes"]["pinned"]["cards"][0]["models"])
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -435,6 +438,319 @@ V2.api.post = async (path, body) => {
   assert.equal(overlays.querySelector('.v2-dialog'), null, 'Include should not show warning dialog');
   assert.equal(postCalls.length, beforeIncludeCalls + 1);
   assert.deepEqual(state.provider.ignored_models, ['glm/glm-5.4']);
+})().then(() => process.stdout.write('passed', () => process.exit(0))).catch((err) => {
+  console.error(err.stack || err);
+  process.exit(1);
+});
+"""
+    env = dict(
+        os.environ,
+        APPJS_PATH=str(STATIC / "app.js"),
+        POOLJS_PATH=str(STATIC / "tabs" / "pool.js"),
+        PROVIDERSJS_PATH=str(STATIC / "tabs" / "providers.js"),
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=env, timeout=15)
+    assert proc.returncode == 0 and proc.stdout == "passed", proc.stderr or proc.stdout
+
+
+def test_refresh_removes_vanished_models_from_cards_and_syncs_connected_harnesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cli_model_sync
+    import svc_chat
+
+    home = tmp_path / "home"
+    sw_home = tmp_path / "sw"
+    home.mkdir()
+    sw_home.mkdir()
+    (home / ".claude").mkdir()
+    (home / ".claude" / "settings.json").write_text(
+        json.dumps({"env": {"ANTHROPIC_AUTH_TOKEN": "sk-test-token"}}), encoding="utf-8"
+    )
+    cfg_path = tmp_path / "santawork.json"
+    _seed_config(cfg_path)
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["custom_providers"][0]["ignored_models"] = ["xmtp/mimo-v2.6-flash"]
+    cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+
+    fake_pi = tmp_path / "fake-pi"
+    fake_pi.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_pi.chmod(0o755)
+    fake_maki = tmp_path / "fake-maki"
+    fake_maki.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_maki.chmod(0o755)
+
+    monkeypatch.setenv("SANTAWORK_HOME", str(sw_home))
+    monkeypatch.setenv("SANTAWORK_CONFIG", str(cfg_path))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path / "pi"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("SANTA_PI_BIN", str(fake_pi))
+    monkeypatch.setenv("SANTA_MAKI_BIN", str(tmp_path / "missing-maki"))
+    monkeypatch.setattr(svc_chat, "CONFIG_PATH", cfg_path)
+
+    assert provider_gateway.list_providers(cfg_path)["connected_harnesses"] == ["pi"]
+    monkeypatch.setenv("SANTA_MAKI_BIN", str(fake_maki))
+    assert provider_gateway.list_providers(cfg_path)["connected_harnesses"] == ["pi", "maki"]
+
+    # Upstream refresh drops cx/gpt-6.3-astra[1m] (bound to engineering card) and adds cc/claude-opus-5-6
+    monkeypatch.setattr(
+        provider_gateway,
+        "_discover",
+        lambda p, d, s: {
+            "ok": True,
+            "http_status": 200,
+            "latency_ms": 12,
+            "proxy_used": False,
+            "models": ["glm/glm-5.4", "cc/claude-opus-5-6", "xmtp/mimo-v2.6-flash"],
+        },
+    )
+    code, res = provider_gateway.handle(cfg_path, "discover-models", {"id": "a", "save": True})
+    assert code == 200 and res["ok"] is True
+    assert res["connected_harnesses"] == ["pi", "maki"]
+    assert res["vanished_models"] == ["cx/gpt-6.3-astra[1m]"]
+    assert res["pool_changes"] == ["pinned/engineering: - a/cx/gpt-6.3-astra[1m]"]
+    assert [r["label"] for r in res["removed_from_pools"]] == ["Pinned · engineering"]
+
+    updated_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert updated_cfg["mode_routes"]["pinned"]["cards"][0]["models"] == [
+        {"provider": "a", "model": "glm/glm-5.4"},
+        {"provider": "openrouter", "model": "glm/glm-5.4"},
+        {"provider": "agy", "model": "gemini-4-neon"},
+    ]
+
+    # Chat ?refresh=1 reloads custom_providers models from upstream too
+    monkeypatch.setattr(
+        provider_gateway,
+        "_discover",
+        lambda p, d, s: {
+            "ok": True,
+            "http_status": 200,
+            "latency_ms": 8,
+            "proxy_used": False,
+            "models": (["glm/glm-5.4", "cc/claude-opus-5-6", "cc/claude-sonnet-5-6", "xmtp/mimo-v2.6-flash"]
+                       if p["id"] == "a" else ["glm/glm-5.4", "deepseek/deepseek-r1"]),
+        },
+    )
+    _, chat_refreshed = svc_chat.handle_get_models({"refresh": ["1"]})
+    chat_ids = [m["id"] for m in chat_refreshed["models"]]
+    assert "a/cc/claude-sonnet-5-6" in chat_ids and "a/xmtp/mimo-v2.6-flash" not in chat_ids
+
+    # Syncing connected harnesses writes all custom_providers models excluding ignored_models
+    sync_out = cli_model_sync.sync_cli_models(cfg_path, targets=res["connected_harnesses"], home=home)
+    assert list(sync_out["targets"]) == ["pi", "maki"]
+    pi_models = json.loads((tmp_path / "pi" / "models.json").read_text(encoding="utf-8"))["providers"]
+    assert [m["id"] for m in pi_models["9router"]["models"]] == [
+        "glm/glm-5.4",
+        "cc/claude-opus-5-6",
+        "cc/claude-sonnet-5-6",
+    ]
+    assert [m["id"] for m in pi_models["openrouter"]["models"]] == ["glm/glm-5.4", "deepseek/deepseek-r1"]
+    maki_lua = (tmp_path / "xdg" / "maki" / "init.lua").read_text(encoding="utf-8")
+    assert '"cc/claude-opus-5-6"' in maki_lua
+    assert '"xmtp/mimo-v2.6-flash"' not in maki_lua
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node unavailable")
+def test_ui_refresh_and_save_prompt_connected_harnesses_and_strip_vanished_pool_entries() -> None:
+    script = DOM_JS + r"""
+const assert = require('node:assert/strict');
+const addReplace = (n) => {
+  n.replaceChildren = function (...items) { this.textContent = ''; this.append(...items); };
+  n.setCustomValidity = () => {};
+  n.reportValidity = () => true;
+  return n;
+};
+for (const el of ids.values()) addReplace(el);
+const origCreate = document.createElement;
+document.createElement = (tag) => addReplace(origCreate(tag));
+vm.runInThisContext(fs.readFileSync(process.env.APPJS_PATH, 'utf8'));
+globalThis.V2 = window.V2;
+vm.runInThisContext(fs.readFileSync(process.env.POOLJS_PATH, 'utf8'));
+vm.runInThisContext(fs.readFileSync(process.env.PROVIDERSJS_PATH, 'utf8'));
+
+const poolSpec = V2.tab('pool');
+const provSpec = V2.tab('providers');
+const root = ids.get('page');
+const overlays = ids.get('overlays');
+const toasts = [];
+const ctx = {
+  params: {},
+  actions: ids.get('page-actions'),
+  setFreshness() {},
+  announce() {},
+  setParams(patch) { Object.assign(this.params, patch); },
+  toast(msg) { toasts.push(msg); },
+  confirm: V2.confirm,
+  poll() { return { stop() {} }; },
+};
+const click = (node) => node.dispatchEvent({ type: 'click' });
+const tick = () => new Promise((done) => setImmediate(done));
+const flush = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
+
+let currentHash = 'h1';
+let harnesses = ['pi', 'maki'];
+const state = {
+  provider: {
+    id: 'a',
+    name: '9router',
+    enabled: true,
+    api_format: 'auto',
+    base_url: 'http://127.0.0.1:20128/v1',
+    models: ['cc/claude-opus-5-5', 'glm/glm-5.4'],
+    ignored_models: ['or/ignored-1'],
+    active_models: ['cc/claude-opus-5-5', 'glm/glm-5.4'],
+    pool_usage: { 'cc/claude-opus-5-5': ['Pinned · engineering'], 'glm/glm-5.4': ['Fast pool'] },
+    has_api_key: true,
+    api_key_masked: 'sk-…1234',
+  },
+  fast: [{ provider: 'a', model: 'glm/glm-5.4' }],
+  cards: [{
+    title: 'engineering',
+    names: [{ name: 'coding' }],
+    models: [{ provider: 'a', model: 'cc/claude-opus-5-5' }, { provider: 'agy', model: 'gemini-4-neon' }],
+  }],
+};
+const postCalls = [];
+
+V2.api.get = async (path) => {
+  if (path === '/api/pools/config') {
+    return {
+      hash: currentHash,
+      fast: JSON.parse(JSON.stringify(state.fast)),
+      fast_effort: 'medium',
+      default_cli: 'maki',
+      enabled: ['fast', 'pinned'],
+      pinned: { jev: true, default_job: 'coding', default_boss: 'engineering', cards: JSON.parse(JSON.stringify(state.cards)) },
+      history: [],
+      cooldowns: {},
+    };
+  }
+  if (path === '/api/models/catalog') {
+    return { swarm: [], claude: [], clis: [], cli_errors: [], error: null };
+  }
+  if (path === '/api/providers') {
+    return {
+      providers: [JSON.parse(JSON.stringify(state.provider))],
+      gateway: { enabled: true },
+      connected_harnesses: [...harnesses],
+    };
+  }
+  if (path === '/api/proxies') {
+    return { proxies: [] };
+  }
+  return {};
+};
+
+V2.api.post = async (path, body) => {
+  postCalls.push({ path, body: JSON.parse(JSON.stringify(body)) });
+  if (path === '/api/providers/test') {
+    return { ok: true, http_status: 200, latency_ms: 9, proxy_used: false, models: ['cc/claude-opus-5-6', 'glm/glm-5.4'] };
+  }
+  if (path === '/api/providers/discover-models') {
+    const prevHash = currentHash;
+    currentHash = 'h2';
+    state.provider.models = ['cc/claude-opus-5-6', 'glm/glm-5.4'];
+    state.provider.ignored_models = [];
+    state.provider.active_models = ['cc/claude-opus-5-6', 'glm/glm-5.4'];
+    state.provider.pool_usage = { 'glm/glm-5.4': ['Fast pool'] };
+    state.cards[0].models = state.cards[0].models.filter((e) => e.model !== 'cc/claude-opus-5-5');
+    return {
+      ok: true,
+      http_status: 200,
+      latency_ms: 14,
+      proxy_used: false,
+      models: ['cc/claude-opus-5-6', 'glm/glm-5.4'],
+      vanished_models: ['cc/claude-opus-5-5'],
+      removed_from_pools: [{ model: 'cc/claude-opus-5-5', pool: 'pinned', card: 'engineering', label: 'Pinned · engineering', emptied: false }],
+      pool_changes: ['pinned/engineering: - a/cc/claude-opus-5-5'],
+      prev_config_hash: prevHash,
+      config_hash: currentHash,
+      connected_harnesses: [...harnesses],
+      provider: JSON.parse(JSON.stringify(state.provider)),
+    };
+  }
+  if (path === '/api/providers/save') {
+    if (body.dry_run) {
+      return { status: 'ok', dry_run: true, newly_ignored: [], removed_from_pools: [], pool_changes: [], provider: JSON.parse(JSON.stringify(state.provider)) };
+    }
+    const prevHash = currentHash;
+    currentHash = 'h3';
+    state.provider.models = [...body.models];
+    state.provider.ignored_models = [...body.ignored_models];
+    state.provider.active_models = body.models.filter((m) => !body.ignored_models.includes(m));
+    return {
+      status: 'ok',
+      created: false,
+      newly_ignored: [],
+      vanished_models: [],
+      removed_from_pools: [],
+      pool_changes: [],
+      prev_config_hash: prevHash,
+      config_hash: currentHash,
+      connected_harnesses: [...harnesses],
+      provider: JSON.parse(JSON.stringify(state.provider)),
+    };
+  }
+  if (path === '/api/cli-models/sync') {
+    const targets = {};
+    for (const t of body.targets) targets[t] = { ok: true, models_count: state.provider.active_models.length };
+    return { status: 'ok', targets, total_models: state.provider.active_models.length };
+  }
+  return { status: 'ok' };
+};
+
+(async () => {
+  poolSpec.mount(root, ctx);
+  await new Promise((r) => setTimeout(r, 20));
+  poolSpec.unmount();
+
+  root.textContent = '';
+  provSpec.mount(root, ctx);
+  await flush();
+
+  const findBtn = (txt) => root.querySelectorAll('button').find((b) => b.textContent === txt);
+
+  click(findBtn('Test connection'));
+  await flush();
+  assert.equal(overlays.querySelector('.v2-dialog'), null, 'Test connection must not open harness sync dialog');
+
+  click(findBtn('Refresh Model List'));
+  await flush();
+  let dlgTitle = overlays.querySelector('.v2-dialog-title');
+  assert.ok(dlgTitle && dlgTitle.textContent.includes('Pi & Maki'), 'Expected Pi & Maki sync dialog, got: ' + (dlgTitle && dlgTitle.textContent));
+  const okBtn = overlays.querySelectorAll('button').find((b) => b.textContent === 'OK');
+  assert.ok(okBtn, 'Expected OK button in harness sync dialog');
+  click(okBtn);
+  await flush();
+  const syncCall1 = postCalls.find((c) => c.path === '/api/cli-models/sync');
+  assert.ok(syncCall1, 'Expected /api/cli-models/sync POST after clicking OK');
+  assert.deepEqual(syncCall1.body.targets, ['pi', 'maki']);
+  assert.ok(toasts.some((t) => t.includes('Updated Pi (2 models) & Maki (2 models)')));
+
+  harnesses = ['maki'];
+  const form = root.querySelector('.t-provider-form');
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flush();
+  dlgTitle = overlays.querySelector('.v2-dialog-title');
+  assert.ok(dlgTitle && dlgTitle.textContent.includes('(Maki)'), 'Expected Maki-only sync dialog, got: ' + (dlgTitle && dlgTitle.textContent));
+  click(overlays.querySelectorAll('button').find((b) => b.textContent === 'Skip'));
+  await flush();
+  assert.equal(postCalls.filter((c) => c.path === '/api/cli-models/sync').length, 1, 'Skip must not call cli-models/sync');
+
+  form.dispatchEvent({ type: 'submit', preventDefault() {} });
+  await flush();
+  click(overlays.querySelectorAll('button').find((b) => b.textContent === 'OK'));
+  await flush();
+  const syncCalls = postCalls.filter((c) => c.path === '/api/cli-models/sync');
+  assert.equal(syncCalls.length, 2);
+  assert.deepEqual(syncCalls[1].body.targets, ['maki']);
+
+  provSpec.unmount();
+  root.textContent = '';
+  poolSpec.mount(root, ctx);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(!root.textContent.includes('cc/claude-opus-5-5'), 'Vanished model must be removed from #/pool UI');
+  assert.ok(root.textContent.includes('gemini-4-neon'), 'Remaining card model must stay intact');
 })().then(() => process.stdout.write('passed', () => process.exit(0))).catch((err) => {
   console.error(err.stack || err);
   process.exit(1);
